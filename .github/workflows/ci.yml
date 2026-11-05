@@ -70,3 +70,4 @@ jobs:
       - run: go test -run '^$' -fuzz '^FuzzDirentries$' -fuzztime 30s ./frd
       - run: go test -run '^$' -fuzz '^FuzzFullInfo$' -fuzztime 30s ./frd
       - run: go test -run '^$' -fuzz '^FuzzAppendUTF16$' -fuzztime 30s ./frd
+      - run: go test -run '^$' -fuzz '^FuzzSortByName$' -fuzztime 30s ./frd

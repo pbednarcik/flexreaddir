@@ -527,7 +527,10 @@ func SortByName(entries []Entry)
 | `SortByName` | `entries` | `[]Entry` | The entries to sort, in place. Nothing is returned and nothing is allocated; the sort is stable. |
 
 `SortByName` sorts entries in place by name in byte order, the order
-`os.ReadDir` returns, without allocating. `CompareName` is the same order as a
+`os.ReadDir` returns, without allocating. It is fastest on a listing that is
+already sorted or nearly so; a directory-sized listing that is reversed is one
+reversal, and one in hash order is sorted through its indices, still stable and
+allocating nothing. `CompareName` is the same order as a
 comparison, for `slices.SortFunc`, `slices.BinarySearchFunc` or a merge.
 
 ### `ErrMalformed`
@@ -582,8 +585,8 @@ Every change is tested in CI:
 - **Every decoder path:** the Windows name decoder with AVX2, with SSE2 only,
   and in pure Go.
 - **With and without cgo**, and under the race detector.
-- **Fuzzing:** the four record parsers and the name decoder, on all three
-  platforms.
+- **Fuzzing:** the four record parsers, the name decoder and the sort, on all
+  three platforms.
 
 Other systems get a portable fallback that CI vets but does not run.
 
