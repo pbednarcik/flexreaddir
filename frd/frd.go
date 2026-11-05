@@ -88,7 +88,9 @@ var ErrMalformed = errors.New("frd: malformed directory buffer")
 // even when empty, where Linux lists the names and fails at the first one it
 // must stat. In /dev/fd, which holds the caller's own descriptors, macOS
 // reports each entry as [fs.ModeIrregular] and stops with EBADF at a
-// descriptor lstat cannot describe either, such as the Go runtime's kqueue.
+// descriptor lstat cannot describe either, such as a POSIX shared-memory
+// object. On macOS 27.0.1 the Go runtime's own kqueue is one too, so a Go
+// program's listing stops there; 27.2 describes it.
 //
 // AppendDir is safe to call from many goroutines at once, each with its own
 // dir; two calls on one dir share its offset and split its entries between

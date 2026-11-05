@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -157,13 +159,12 @@ func TestTheCacheHoldsTheWholeAnswer(t *testing.T) {
 }
 
 // In /dev/fd the bulk call reports every entry as irregular and fails, naming
-// the entry, at a descriptor lstat cannot describe either, such as a kqueue.
-func TestDevFdListsIrregularEntriesAndStopsAtAKqueue(t *testing.T) {
-	kq, err := unix.Kqueue()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mustCloseRaw(t, uintptr(kq))
+// the entry, at a descriptor lstat cannot describe either, such as a POSIX
+// shared-memory object. A lower descriptor of that kind stops the listing
+// first, so the error may name an earlier entry than the object's.
+func TestDevFdListsIrregularEntriesAndStopsAtASharedMemoryObject(t *testing.T) {
+	shm := openSharedMemory(t)
+	defer mustCloseRaw(t, shm)
 	f, err := os.Open("/dev/fd")
 	if err != nil {
 		t.Fatal(err)
@@ -174,11 +175,39 @@ func TestDevFdListsIrregularEntriesAndStopsAtAKqueue(t *testing.T) {
 	if !ok || pe.Op != listOp || filepath.Dir(pe.Path) != "/dev/fd" || !errors.Is(err, syscall.EBADF) {
 		t.Fatalf("AppendDir(/dev/fd) error = %v, want a %s EBADF naming an entry of /dev/fd", err, listOp)
 	}
+	if n, err := strconv.Atoi(filepath.Base(pe.Path)); err != nil || uintptr(n) > shm {
+		t.Errorf("the listing stopped at %s, past the shared-memory object's entry %d", pe.Path, shm)
+	}
 	for _, e := range entries {
 		if e.Type != fs.ModeIrregular {
 			t.Errorf("%s is %v, want irregular", e.Name, e.Type)
 		}
+		if e.Name == fmt.Sprint(shm) {
+			t.Errorf("the shared-memory object's entry %s was listed", e.Name)
+		}
 	}
+}
+
+// openSharedMemory opens a new POSIX shared-memory object and unlinks its
+// name at once, so only the descriptor holds it. x/sys has no libSystem
+// wrapper for either call on darwin, so both are made by number.
+func openSharedMemory(t *testing.T) uintptr {
+	t.Helper()
+	name, err := unix.BytePtrFromString(fmt.Sprintf("/frd-test-%d", os.Getpid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	//lint:ignore SA1019 x/sys wraps no shm_open or shm_unlink for darwin.
+	fd, _, errno := unix.Syscall(unix.SYS_SHM_OPEN, uintptr(unsafe.Pointer(name)), unix.O_CREAT|unix.O_EXCL|unix.O_RDWR|unix.O_CLOEXEC, 0o600)
+	if errno != 0 {
+		t.Fatalf("shm_open: %v", errno)
+	}
+	//lint:ignore SA1019 x/sys wraps no shm_open or shm_unlink for darwin.
+	if _, _, errno := unix.Syscall(unix.SYS_SHM_UNLINK, uintptr(unsafe.Pointer(name)), 0, 0); errno != 0 {
+		mustCloseRaw(t, fd)
+		t.Fatalf("shm_unlink: %v", errno)
+	}
+	return fd
 }
 
 // idsPersist reports whether the volume holding dir keeps its file ids, by

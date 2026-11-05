@@ -232,8 +232,10 @@ a permission error naming the directory, even when it is empty, where
 `os.ReadDir` lists its names; on Linux the listing fails at the first name it
 has to stat. And in `/dev/fd`, which holds the caller's own descriptors,
 `getattrlistbulk` reports every entry as `fs.ModeIrregular` and stops with
-`EBADF` at a descriptor `lstat` cannot describe either, such as the Go
-runtime's kqueue; `os.ReadDir` follows each with `lstat` instead.
+`EBADF` at a descriptor `lstat` cannot describe either, such as a POSIX
+shared-memory object; `os.ReadDir` follows each with `lstat` instead. On
+macOS 27.0.1 the Go runtime's own kqueue is one too, so a Go program's
+listing stops there; 27.2 describes it.
 
 </details>
 
