@@ -10,9 +10,52 @@ import (
 func CompareName(a, b Entry) int { return strings.Compare(a.Name, b.Name) }
 
 // SortByName sorts entries in place by Name in CompareName's order. It is
-// stable, allocates nothing, and is fastest on a listing that is already
-// nearly sorted, as NTFS returns it.
+// stable and allocates nothing. It is fastest on a listing that is already
+// sorted or nearly so, as NTFS returns it. A directory-sized listing that is
+// reversed, as tmpfs returns it, is one reversal, and one in hash order, as
+// APFS and ext4 return it, is sorted through its indices, so each entry
+// moves once.
 func SortByName(entries []Entry) {
+	n := len(entries)
+	if n < dispatchMin || n > indexMax {
+		mergeSort(entries)
+		return
+	}
+	desc := 0
+	for i := 1; i < sampleSize; i++ {
+		if entries[i].Name < entries[i-1].Name {
+			desc++
+		}
+	}
+	switch {
+	case desc == sampleSize-1:
+		// Descending so far. A listing descending throughout (tmpfs lists in
+		// reverse creation order) is one reversal; the reversal is stable
+		// because a strictly descending run holds no equal names.
+		i := sampleSize
+		for i < n && entries[i].Name < entries[i-1].Name {
+			i++
+		}
+		if i == n {
+			slices.Reverse(entries)
+			return
+		}
+		indexSort(entries)
+	case desc < sortedMax:
+		mergeSort(entries) // sorted or nearly so: one comparison per merge
+	default:
+		indexSort(entries) // a hash order
+	}
+}
+
+const (
+	dispatchMin = 64 // shorter listings take mergeSort; not below sampleSize
+	sampleSize  = 64 // the leading entries whose adjacent pairs pick the sort
+	sortedMax   = 8  // fewer descents than this in the sample: nearly sorted
+)
+
+// mergeSort sorts entries in place by Name, stable and without allocating.
+func mergeSort(entries []Entry) {
 	// Blocks sorted by insertion, then neighbouring runs merged, doubling.
 	// A merge of runs already in order costs one comparison.
 	n := len(entries)

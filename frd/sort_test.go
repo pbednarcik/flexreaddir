@@ -40,13 +40,19 @@ func TestCompareNameOrdersByName(t *testing.T) {
 	}
 }
 
-// Also with merges, buffered and split: the merge buffer lives on the stack.
+// Also with merges, buffered and split, and through the indices: the merge
+// buffer and the index arrays live on the stack.
 func TestSortByNameAllocatesNothing(t *testing.T) {
 	interleaved := make([]Entry, 1000)
 	for i := range interleaved {
 		interleaved[i] = Entry{Name: fmt.Sprintf("f%04d", (i%500)*2+i/500)}
 	}
-	for _, orig := range [][]Entry{entriesNamed(sortNames), interleaved} {
+	hashed := make([]Entry, 1000)
+	for i := range hashed {
+		hashed[i] = Entry{Name: fmt.Sprintf("file%04d.go", i)}
+	}
+	rand.New(rand.NewPCG(5, 6)).Shuffle(len(hashed), func(i, j int) { hashed[i], hashed[j] = hashed[j], hashed[i] })
+	for _, orig := range [][]Entry{entriesNamed(sortNames), interleaved, hashed} {
 		work := make([]Entry, len(orig))
 		if n := testing.AllocsPerRun(20, func() { copy(work, orig); SortByName(work) }); n != 0 {
 			t.Fatalf("%d entries: %v allocations per sort", len(orig), n)
@@ -57,7 +63,9 @@ func TestSortByNameAllocatesNothing(t *testing.T) {
 // SortByName gives what slices.SortStableFunc gives, equal names in their
 // first order, on every shape a listing comes in and at every length around
 // the block and buffer sizes, so each merge path runs: the trims, the
-// buffered merges from either end, both splits and every rotation.
+// buffered merges from either end, both splits and every rotation. The heads
+// sorted or descending mislead the sample of the first pairs, and the pairs
+// in descending order are not a run a reversal may sort.
 func TestSortByNameAgreesWithTheStableSort(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
 	word := func(alphabet string, n int) string {
@@ -66,6 +74,14 @@ func TestSortByNameAgreesWithTheStableSort(t *testing.T) {
 			b[i] = alphabet[rng.IntN(len(alphabet))]
 		}
 		return string(b)
+	}
+	shuffled := func(n int) []Entry {
+		es := make([]Entry, n)
+		for i := range es {
+			es[i] = Entry{Name: fmt.Sprintf("file%04d.go", i)}
+		}
+		rng.Shuffle(n, func(i, j int) { es[i], es[j] = es[j], es[i] })
+		return es
 	}
 	shapes := map[string]func(n int) []Entry{
 		"random": func(n int) []Entry {
@@ -111,10 +127,61 @@ func TestSortByNameAgreesWithTheStableSort(t *testing.T) {
 			}
 			return es
 		},
-		"one name": func(n int) []Entry { return slices.Repeat([]Entry{{Name: "same"}}, n) },
+		"one name":   func(n int) []Entry { return slices.Repeat([]Entry{{Name: "same"}}, n) },
+		"hash order": shuffled,
+		"sorted head": func(n int) []Entry {
+			es := shuffled(n)
+			slices.SortFunc(es[:min(n, 64)], CompareName)
+			return es
+		},
+		"descending head": func(n int) []Entry {
+			es := shuffled(n)
+			slices.SortFunc(es[:min(n, 64)], func(a, b Entry) int { return CompareName(b, a) })
+			return es
+		},
+		"reversed pairs": func(n int) []Entry {
+			es := make([]Entry, n)
+			for i := range es {
+				es[i] = Entry{Name: fmt.Sprintf("f%06d", (n-1-i)/2)}
+			}
+			return es
+		},
+		"descending, then pairs": func(n int) []Entry { // the sample is strictly descending
+			es := make([]Entry, n)
+			for i := range es {
+				k := i
+				if i >= 64 {
+					k = 64 + (i-64)/2
+				}
+				es[i] = Entry{Name: fmt.Sprintf("f%06d", n-k)}
+			}
+			return es
+		},
+		"descending, one pair in the head": func(n int) []Entry { // entries 10 and 11 are equal
+			es := make([]Entry, n)
+			for i := range es {
+				k := i
+				if i > 10 {
+					k = i - 1
+				}
+				es[i] = Entry{Name: fmt.Sprintf("f%06d", n-k)}
+			}
+			return es
+		},
+		"short and high bytes": func(n int) []Entry {
+			es := make([]Entry, n)
+			for i := range es {
+				b := make([]byte, rng.IntN(13))
+				for j := range b {
+					b[j] = "a\x80\xffz"[rng.IntN(4)]
+				}
+				es[i] = Entry{Name: string(b)}
+			}
+			return es
+		},
 	}
 	for shape, gen := range shapes {
-		for _, n := range []int{0, 1, 2, 3, 19, 20, 21, 31, 32, 33, 39, 40, 41, 63, 64, 65, 100, 160, 257, 1000, 5000} {
+		for _, n := range []int{0, 1, 2, 3, 19, 20, 21, 31, 32, 33, 39, 40, 41, 63, 64, 65, 100, 160, 257, 1000, 1023, 1024, 1025, 5000} {
 			es := gen(n)
 			for i := range es {
 				es[i].Size = int64(i) // tells equal names apart
