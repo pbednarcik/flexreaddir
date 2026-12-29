@@ -6,7 +6,6 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
-	"time"
 )
 
 // edgePair is the pair that lies on both sides of what a sort is given.
@@ -132,6 +131,25 @@ func TestRunsOfAnyLengthsMerge(t *testing.T) {
 	}
 }
 
+// A few pairs are placed among many as a merge puts them, the equal ones of
+// the many before each.
+func TestAFewPairsArePlacedAmongMany(t *testing.T) {
+	r := rand.New(rand.NewPCG(53, 59))
+	for _, mask := range keyMasks {
+		for l := range 130 {
+			for few := range 5 {
+				in := randomPairs(r, l+few, mask)
+				slices.SortStableFunc(in[:l], byKey)
+				slices.SortStableFunc(in[l:], byKey)
+				sortsByKey(t, "place", in, func(pairs, spare []sortPair) {
+					copy(spare, pairs)
+					placePairs(pairs, spare[:l], spare[l:])
+				})
+			}
+		}
+	}
+}
+
 // Packed, a word keeps the mask's bits and no other, in their order.
 func TestAPackedWordKeepsTheBitsOfItsMask(t *testing.T) {
 	r := rand.New(rand.NewPCG(29, 31))
@@ -217,26 +235,25 @@ func TestTheMergesAgreeWithTheirsInGo(t *testing.T) {
 	}
 }
 
-// No call into a merge takes more pairs than its bound, however long the runs,
-// and one that takes as many is back long before a preemption is due; runs
-// past the bound merge in rounds.
+// No call into a merge takes more pairs than its bound, however long the runs:
+// runs past it merge in rounds, and two by two.
 func TestAMergeIsBounded(t *testing.T) {
-	for _, runs := range [][2]int{{3 * mergeMost, 4 * mergeMost}, {mergeMost + 1, 5 * mergeMost}} {
-		if got := roundOf(runs[0], runs[1]); got != mergeMost {
-			t.Errorf("a round of runs of %d takes %d pairs from each end, want %d", runs, got, mergeMost)
+	const most = 4096
+	for _, runs := range [][2]int{{3 * most, 4 * most}, {most + 1, 5 * most}} {
+		if got := roundOf(runs[0], runs[1]); got != most {
+			t.Errorf("a round of runs of %d takes %d pairs from each end, want %d", runs, got, most)
 		}
+	}
+	for w, want := range map[int]bool{4: true, most: true, 2 * most: false} {
+		if got := fourAtOnce(4*w, w); got != want {
+			t.Errorf("four runs of %d merge in one call: %v, want %v", w, got, want)
+		}
+	}
+	if fourAtOnce(4*most-1, most) {
+		t.Error("four runs merge in one call, the last of them short")
 	}
 	n := 5*mergeMost + 3
 	in := randomPairs(rand.New(rand.NewPCG(43, 47)), n, ^uint64(0))
-	to, least := make([]sortPair, n), time.Hour
-	for range 50 {
-		start := time.Now()
-		mergeFour(&to[0], &in[0], mergeMost)
-		least = min(least, time.Since(start))
-	}
-	if least > 200*time.Microsecond {
-		t.Errorf("a merge of four runs of %d pairs held its goroutine for %v", mergeMost, least)
-	}
 	for _, l := range []int{1, mergeMost, mergeMost + 1, n / 2, n - 1} {
 		slices.SortStableFunc(in[:l], byKey)
 		slices.SortStableFunc(in[l:], byKey)

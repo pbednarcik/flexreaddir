@@ -21,9 +21,9 @@ const (
 
 // sortKeys orders pairs by key, equal keys as they came, with spare, as long,
 // for its passes. The keys differ in the bits of differ alone, and may come
-// back as other keys in the same order. A pass over a digit costs about what
-// two merges do, the packing before the first about four, and the counts are
-// paid for where there are as many pairs.
+// back as other keys in the same order. The digits are for many pairs that
+// differ in few bits: the passes, the packing before them and the counts each
+// takes are weighed against the merges they save.
 func sortKeys(pairs, spare []sortPair, differ uint64) {
 	n := len(pairs)
 	passes, merges := (bits.OnesCount64(differ)+digitBits-1)/digitBits, bits.Len(uint(n-1)/4)
@@ -147,32 +147,68 @@ func sortFour(to, from *[4]sortPair) {
 }
 
 // mergeMost bounds the pairs one call of mergeRound or mergeFour takes from an
-// end of its runs: assembly cannot be preempted, and moves as many in a few
-// microseconds.
+// end of its runs: nothing preempts assembly, so a collection or another
+// goroutine waits for the call to end.
 const mergeMost = 4096
 
 // roundOf is how many pairs a round takes from each end of runs of l and r.
 func roundOf(l, r int) int { return min(l, r, mergeMost) }
 
+// fourAtOnce reports whether n pairs begin with four whole runs of w that one
+// call of mergeFour may take.
+func fourAtOnce(n, w int) bool { return n >= 4*w && w <= mergeMost }
+
 // mergePairRuns merges from's runs of w pairs two by two into to, four at once
-// where none are in order already.
+// where none are in order already, and a short one at the end by placing its
+// pairs.
 func mergePairRuns(to, from []sortPair, w int) {
 	for len(from) > 0 {
 		n := min(4*w, len(from))
-		if n == 4*w && w <= mergeMost && from[w-1].key > from[w].key && from[3*w-1].key > from[3*w].key {
+		if fourAtOnce(n, w) && from[w-1].key > from[w].key && from[3*w-1].key > from[3*w].key {
 			mergeFour(&to[:n][0], &from[0], w)
 		} else {
 			n = min(2*w, n)
-			mergePairs(to[:n], from[:min(w, n)], from[min(w, n):n])
+			l, r := from[:min(w, n)], from[min(w, n):n]
+			if len(r) <= w/placeLeast {
+				placePairs(to[:n], l, r)
+			} else {
+				mergePairs(to[:n], l, r)
+			}
 		}
 		to, from = to[n:], from[n:]
 	}
 }
 
-// mergePairs merges l and r into to from both ends at once: as many pairs from each
-// end as the shorter run has, so neither end can run past a run, then again
-// what is left between them; two runs of one length take one round. What is in
-// order is copied, so a listing that comes sorted costs no merge.
+// placeLeast is how many times longer than a last run the one before it is for
+// the last one's pairs to be placed in it: the rounds of mergePairs take as few
+// from each end as the shorter run has, so there they would be many.
+const placeLeast = 64
+
+// placePairs merges l and a much shorter r into to, r's pairs from the last on:
+// each goes behind the pairs of l that are not greater, and l's behind it are
+// copied.
+func placePairs(to, l, r []sortPair) {
+	for i := len(r) - 1; i >= 0; i-- {
+		at, n := 0, len(l)
+		for at < n {
+			mid := int(uint(at+n) >> 1)
+			if l[mid].key <= r[i].key {
+				at = mid + 1
+			} else {
+				n = mid
+			}
+		}
+		copy(to[at+i+1:], l[at:])
+		to[at+i] = r[i]
+		l = l[:at]
+	}
+	copy(to, l)
+}
+
+// mergePairs merges l and r into to from both ends at once: as many pairs from
+// each end as the shorter run has, so neither end can run past a run, then
+// again what is left between them; two runs of one length take one round. What
+// is in order is copied, so a listing that comes sorted costs no merge.
 func mergePairs(to, l, r []sortPair) {
 	for len(l) > 0 && len(r) > 0 && l[len(l)-1].key > r[0].key {
 		w := roundOf(len(l), len(r))
