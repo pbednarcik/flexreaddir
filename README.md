@@ -26,6 +26,9 @@
 - **Profiled down to the kernel.** FlexReadDir's own code is about 4% of a
   listing on macOS, 5% on Linux and under 13% on Windows; the rest is the
   operating system's time.
+- **Lent, not made, for a walker.** `Lister.Lend` answers a directory as small
+  records over the bytes the system wrote, with no name copied on macOS and
+  Linux and nothing allocated once warm.
 - **A handful of allocations** per listing, whatever its size: 4 or 5 for
   1,000 files, where the standard library makes 2,000 to 5,000.
 - **SIMD on Windows.** Names are decoded from UTF-16 with AVX2 or SSE2, tested
@@ -126,7 +129,7 @@ output and a line about the machine would be very welcome.
 
 ## API
 
-Twelve names. Full documentation and runnable examples, including a tree walk,
+Fourteen names. Full documentation and runnable examples, including a tree walk,
 are on [pkg.go.dev](https://pkg.go.dev/github.com/pbednarcik/flexreaddir/frd#pkg-examples),
 where the three macOS names show under its darwin platform selector.
 
@@ -135,6 +138,8 @@ where the three macOS names show under its darwin platform selector.
 | [`ReadDir`](#readdir) | Lists a directory by name, sorted as `os.ReadDir` sorts. |
 | [`AppendDir`](#appenddir) | Lists an open directory, appending to a slice you reuse. |
 | [`Lister`](#lister) | Owns the listing buffer, for walkers; also lists raw handles, names and types only with `Names` set, and from a handle's first entry with `Rewind` set. |
+| [`Lister.Lend`](#listerlend) | Lists a raw handle as a `Listing`, valid until the Lister's next call. |
+| [`Listing`, `NameFlags`](#listerlend) | A lent directory: each entry's name, type, flags and, when asked, stamps; sorted in place by name. |
 | [`Volume`](#volume) | Asks what the volume holding a descriptor can do: persistent file ids, case sensitivity, directory hard links. macOS only. |
 | [`VolumeCaps`](#volume) | The volume's format capabilities, each bit as (set, known). macOS only. |
 | [`DirLinks`](#dirlinks) | A directory's link count. macOS only. |
@@ -339,6 +344,110 @@ wrapping it in an `os.File`:
 > with `debug.SetGCPercent`. A kept `Lister` also allocates less: 3.7 MiB per
 > walk against 19.6 MiB with the function `AppendDir` (3.4 against 8.6 MiB on
 > macOS, where the collector setting changes little).
+
+### `Lister.Lend`
+
+```go
+func (l *Lister) Lend(fd uintptr, name string) (Listing, error)
+
+type Listing struct { /* records over the Lister's buffer */ }
+
+func (ls Listing) Len() int
+func (ls Listing) Name(i int) string
+func (ls Listing) Type(i int) fs.FileMode
+func (ls Listing) Flags(i int) NameFlags
+func (ls Listing) Stat(i int) (Entry, error)
+func (ls Listing) SortByName()
+
+type NameFlags uint8
+
+const (
+	NameNonASCII NameFlags = 1 << iota // the name holds a byte over 0x7F
+	NameDot                            // the name begins with a dot
+)
+```
+
+`Lend` takes what [`AppendHandle`](#lister) takes after `dst`, reads the same
+entries in the same order and fails with the same errors, but makes no `Entry`:
+the result is records of eight bytes over the bytes the system wrote.
+
+> [!IMPORTANT]
+> A `Listing`, every name taken from it and every `Entry` its `Stat` returns are
+> **valid until the next call on the Lister**, whichever method that is; the
+> call writes over them. Keep a `strings.Clone` of a name, never the name.
+
+| Method | What it answers |
+|---|---|
+| `Len` | The number of entries, without `"."` and `".."`; `i` runs from 0 to `Len()-1`. |
+| `Name(i)` | The name, lent. |
+| `Type(i)` | The type bits, as `Entry.Type`. |
+| `Flags(i)` | What the listing saw of the name as it read it: a byte outside ASCII, a leading dot. |
+| `Stat(i)` | The `Entry` that `AppendHandle` would have listed, its `Name` lent: size, times and file id for a regular file, name and type for anything else and under `Names`. |
+| `SortByName()` | Sorts the listing in place, in the order and with the stability of the function [`SortByName`](#comparename-and-sortbyname). |
+
+What `Stat` costs is the platform's:
+
+- **macOS and Windows** list the stamps with the names, so it is a read of
+  memory and never fails.
+- **Linux** makes one `statx` for it, so a walker that turns a file away pays
+  nothing for it. The handle given to `Lend` must still be open. A file removed
+  meanwhile is an error matching `fs.ErrNotExist`, where `AppendHandle` leaves
+  it out; one replaced by something else comes with its new `Type`.
+
+```go
+var l frd.Lister
+for _, dir := range dirs { // each opened by the walker
+	ls, err := l.Lend(dir.Fd(), dir.Name())
+	if err != nil {
+		return err
+	}
+	for i := range ls.Len() {
+		if ls.Flags(i)&frd.NameDot != 0 || !ls.Type(i).IsRegular() {
+			continue
+		}
+		e, err := ls.Stat(i)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // removed since the listing
+		}
+		if err != nil {
+			return err
+		}
+		if e.Size > 1<<20 {
+			large = append(large, strings.Clone(e.Name))
+		}
+	}
+}
+```
+
+Once the Lister has listed, and sorted, a directory as large, none of it
+allocates. A directory larger than the Lister's 64 KiB buffer is read into one
+that doubles until it fits, so all its names are valid together. The Lister
+keeps that memory until a call follows a listing that filled less than a
+quarter of it. A directory whose records take more than 1 GiB is refused with
+`syscall.EOVERFLOW`.
+
+One directory listed again and again on one handle, on the Linux machine
+[above](#machines-and-method), lower is better:
+
+| | Files | `AppendHandle` | `Lend` | Time saved |
+|---|---:|---:|---:|---:|
+| Names and types | 3 | 3.21 µs | **3.09 µs** | 4% |
+| | 20 | 7.09 µs | **6.68 µs** | 6% |
+| | 1,000 | 269 µs | **253 µs** | 6% |
+| | 50,000 | 14.1 ms | **13.3 ms** | 5% |
+| Names, sorted | 20 | 7.68 µs | **7.04 µs** | 8% |
+| | 1,000 | 353 µs | **280 µs** | 22% |
+| | 50,000 | 29.8 ms | **17.1 ms** | 43% |
+| Every file's stamps | 1,000 | 1,374 µs | **1,327 µs** | 3% |
+| No file's stamps | 1,000 | 1,374 µs | **254 µs** | 81% |
+
+`AppendHandle` makes 1 allocation a listing there and 31 at 50,000 files, `Lend`
+none. The last row is a directory whose files the caller turns away by name:
+`AppendHandle` without `Names` stats them all the same. Most of a listing is
+the kernel's time, which neither changes. On macOS only the sort of a large
+directory showed a difference that stood out from the machine's noise, a third
+less time at 50,000 files; Windows is not measured yet. To reproduce, run
+`-bench BenchmarkLend/`.
 
 ### `Volume`
 
@@ -585,8 +694,8 @@ Every change is tested in CI:
 - **Every decoder path:** the Windows name decoder with AVX2, with SSE2 only,
   and in pure Go.
 - **With and without cgo**, and under the race detector.
-- **Fuzzing:** the four record parsers, the name decoder and the sort, on all
-  three platforms.
+- **Fuzzing:** the four record parsers, each against its lent twin, the name
+  decoder and both sorts, on all three platforms.
 
 Other systems get a portable fallback that CI vets but does not run.
 

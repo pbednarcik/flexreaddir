@@ -23,6 +23,10 @@
 // that class), which already carry sizes, times and the file id. What the
 // package removes is the standard library's allocations per entry.
 //
+// A walker that keeps one [Lister] can take a directory lent, by
+// [Lister.Lend]: small records over the bytes the system wrote, with no Entry
+// made and nothing allocated, valid until the Lister's next call.
+//
 // Elsewhere, AppendDir reads the directory with os.File.ReadDir and stats each
 // regular file.
 package frd
