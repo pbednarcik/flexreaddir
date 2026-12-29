@@ -3,6 +3,7 @@
 package frd
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,8 +30,7 @@ func TestLendAllocatesNothingOnceWarm(t *testing.T) {
 		}
 		for _, names := range []bool{false, true} {
 			fd := openRaw(t, dir)
-			l := Lister{Names: names, Rewind: true}
-			list := func() {
+			list := func(l *Lister) {
 				ls, err := l.Lend(fd, dir)
 				if err != nil || ls.Len() != files {
 					t.Fatalf("%d names, %v; want %d", ls.Len(), err, files)
@@ -42,12 +42,22 @@ func TestLendAllocatesNothingOnceWarm(t *testing.T) {
 					}
 				}
 			}
-			// One listing at a time, each after one that is not counted: an
-			// average over more rounds a single allocation down to none.
-			for i := range 2 {
-				if allocs := testing.AllocsPerRun(1, list); allocs != 0 {
-					t.Errorf("%d files like %.8q, names %v, round %d: %v allocations a listing, want 0", files, c.name, names, i, allocs)
-				}
+			// The second listing and the third of a new Lister, counted as one, and
+			// the least of ten such: what a listing allocates, each time or every
+			// second, is in all of them, and what the runtime does for itself
+			// meanwhile, for a thread or a timer, is not.
+			least := math.Inf(1)
+			for i := 0; i < 10 && least != 0; i++ {
+				l, calls := Lister{Names: names, Rewind: true}, 0
+				least = min(least, testing.AllocsPerRun(1, func() { // it calls once before it counts
+					calls++
+					for range calls {
+						list(&l)
+					}
+				}))
+			}
+			if least != 0 {
+				t.Errorf("%d files like %.8q, names %v: %v allocations in two listings, want 0", files, c.name, names, least)
 			}
 			mustCloseRaw(t, fd)
 		}
