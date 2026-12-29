@@ -150,9 +150,10 @@ func (s *lent) addFullInfos(text, buf []byte, l layout, names bool) ([]byte, err
 		if u := buf[l.header : l.header+nameLen]; !dotOrDotDot(u) {
 			kind := kindOf(attrMode(le.Uint32(buf[56:]), le.Uint32(buf[l.tag:])))
 			if kind == dtRegular && !names {
-				size, mod, chg, id := fullInfoStamp(buf, l)
+				var e Entry
+				fullInfoStamp(&e, buf, l)
 				text = append(text, make([]byte, stampBytes)...)
-				putStamp(text[len(text)-stampBytes:], size, mod, chg, id)
+				putStamp(text[len(text)-stampBytes:], e.Size, e.ModTimeNanos, e.ChangeTimeNanos, e.FileID)
 			}
 			at := len(text)
 			var ok bool

@@ -87,7 +87,7 @@ func parseFullInfo(dst []Entry, buf []byte, l layout, names bool) ([]Entry, erro
 			e.Type = typ
 			e.Size, e.ModTimeNanos, e.ChangeTimeNanos, e.FileID = 0, 0, 0, 0
 			if !names && typ.IsRegular() {
-				e.Size, e.ModTimeNanos, e.ChangeTimeNanos, e.FileID = fullInfoStamp(buf, l)
+				fullInfoStamp(e, buf, l)
 			}
 		}
 		if next == 0 {
@@ -100,21 +100,20 @@ func parseFullInfo(dst []Entry, buf []byte, l layout, names bool) ([]Entry, erro
 	}
 }
 
-// fullInfoStamp is the stamps of the regular file whose record of layout l
-// begins buf.
-func fullInfoStamp(buf []byte, l layout) (size, modTime, chgTime int64, fileID uint64) {
+// fullInfoStamp fills e, whose stamps are 0, with those of the regular file
+// whose record of layout l begins buf.
+func fullInfoStamp(e *Entry, buf []byte, l layout) {
 	le := binary.LittleEndian
-	size = int64(le.Uint64(buf[40:]))
-	modTime = (int64(le.Uint64(buf[24:])) - windowsEpoch) * 100
+	e.Size = int64(le.Uint64(buf[40:]))
+	e.ModTimeNanos = (int64(le.Uint64(buf[24:])) - windowsEpoch) * 100
 	if ct := int64(le.Uint64(buf[32:])); ct != 0 { // zero: a filesystem that keeps no change time
-		chgTime = (ct - windowsEpoch) * 100
+		e.ChangeTimeNanos = (ct - windowsEpoch) * 100
 	}
 	// A 128-bit id (ReFS, Dev Drive) or the all-ones "unknown" does not fit
 	// FileID; 0 says unknown, never a truncated id.
 	if l.id != 0 && le.Uint64(buf[l.id+8:]) == 0 {
-		fileID = le.Uint64(buf[l.id:])
+		e.FileID = le.Uint64(buf[l.id:])
 	}
-	return size, modTime, chgTime, fileID
 }
 
 // fullInfoSizes counts the records chained in buf that parseFullInfo lists

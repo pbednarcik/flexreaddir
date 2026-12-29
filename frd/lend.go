@@ -287,7 +287,7 @@ func (s *lent) settle(from int, text []byte, stat func(name []byte, e *Entry) (b
 // directory's records carry its stamps.
 const stampBytes = 4 * 8
 
-// putStamp writes e's stamps to b.
+// putStamp writes a regular file's stamps to b.
 func putStamp(b []byte, size, modTime, chgTime int64, fileID uint64) {
 	ne := binary.NativeEndian
 	b = b[:stampBytes]
