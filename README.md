@@ -386,9 +386,6 @@ keeps a copy.
 | `Stat(i)` | The `Entry` that `AppendHandle` would have listed, its `Name` lent: size, times and file id for a regular file, name and type for anything else and under `Names`. |
 | `SortByName()` | Sorts the listing in place, in the order and with the stability of the function [`SortByName`](#comparename-and-sortbyname). |
 
-Until the Lister's next call several goroutines may read one `Listing` at once,
-by any method but `SortByName`.
-
 What `Stat` costs is the platform's:
 
 - **macOS and Windows** list the stamps with the names, so it is a read of

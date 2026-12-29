@@ -76,4 +76,7 @@ func (l *Lister) lend(_ uintptr, name string) (Listing, error) {
 }
 
 // stat is never reached: no Listing here holds an entry.
-func (ls Listing) stat(int, *Entry) error { return errors.ErrUnsupported }
+func (*lent) stat([]byte, lentName, *Entry) error { return errors.ErrUnsupported }
+
+// handle is the directory a lent listing is of.
+type handle struct{ fd uintptr }

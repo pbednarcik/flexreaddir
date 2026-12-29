@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -312,35 +311,4 @@ func TestLendsErrorKeepsItsName(t *testing.T) {
 	if pe, ok := errors.AsType[*os.PathError](failed); !ok || pe.Path != "first.go" {
 		t.Errorf("the kept error is %v, want one naming first.go", failed)
 	}
-}
-
-// Several goroutines may read one Listing at once.
-func TestAListingIsReadByManyAtOnce(t *testing.T) {
-	dir := t.TempDir()
-	const files, readers = 200, 4
-	for i := range files {
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%03d.go", i)), make([]byte, i), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	fd := openRaw(t, dir)
-	defer mustCloseRaw(t, fd)
-	var l Lister
-	ls, err := l.Lend(fd, dir)
-	if err != nil || ls.Len() != files {
-		t.Fatalf("%d names, %v", ls.Len(), err)
-	}
-	ls.SortByName()
-	var wg sync.WaitGroup
-	for range readers {
-		wg.Go(func() {
-			for i := range files {
-				if e, err := ls.Stat(i); err != nil || e.Size != int64(i) || e.Name != fmt.Sprintf("%03d.go", i) {
-					t.Errorf("entry %d is %+v, %v", i, e, err)
-					return
-				}
-			}
-		})
-	}
-	wg.Wait()
 }

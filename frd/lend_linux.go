@@ -68,26 +68,32 @@ func (s *lent) typeOf(name []byte, e *Entry) (bool, error) {
 	return true, nil
 }
 
-// stat fills e, a regular file, by a statx of its name where the kernel wrote
-// it, its NUL after it. The call is made here by package syscall, whose
+// stat fills e, the regular file of r, by a statx of its name where the kernel
+// wrote it, its NUL after it. The call is made here by package syscall, whose
 // functions take their arguments in registers where unix's do not, which a
 // stat on every file feels. What it does not answer is statx's to settle.
-func (ls Listing) stat(i int, e *Entry) error {
-	var stx unix.Statx_t
-	r := ls.recs[i]
-	name := ls.text[r.off:][:r.size]
+func (s *lent) stat(text []byte, r lentName, e *Entry) error {
+	name := text[r.off:][:r.size]
 	if !noStatx.Load() {
-		_, _, errno := syscall.Syscall6(unix.SYS_STATX, ls.s.fd, uintptr(unsafe.Pointer(&name[0])),
-			statxFlags, statxMask, uintptr(unsafe.Pointer(&stx)), 0)
+		_, _, errno := syscall.Syscall6(unix.SYS_STATX, s.fd, uintptr(unsafe.Pointer(&name[0])),
+			statxFlags, statxMask, uintptr(unsafe.Pointer(&s.stx)), 0)
 		if errno == 0 {
-			fillStat(e, &stx, false)
+			fillStat(e, &s.stx, false)
 			return nil
 		}
 	}
-	if err := statx(int(ls.s.fd), name, &stx, statxMask); err != nil {
+	if err := statx(int(s.fd), name, &s.stx, statxMask); err != nil {
 		// Join answers its one part as it is where the directory has no name.
-		return &os.PathError{Op: "statx", Path: filepath.Join(string(ls.s.dir), string(name)), Err: err}
+		return &os.PathError{Op: "statx", Path: filepath.Join(string(s.dir), string(name)), Err: err}
 	}
-	fillStat(e, &stx, false)
+	fillStat(e, &s.stx, false)
 	return nil
+}
+
+// handle is the directory a lent listing is of, and what the kernel writes its
+// files' stats to: one for all, as clearing 256 bytes for each takes time a
+// walk feels.
+type handle struct {
+	fd  uintptr
+	stx unix.Statx_t
 }

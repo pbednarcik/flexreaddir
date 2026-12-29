@@ -23,8 +23,11 @@ func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
 	return text, err
 }
 
-// stat fills e, a regular file, with what its record held.
-func (ls Listing) stat(i int, e *Entry) error {
-	readStamp(ls.text, ls.recs[i], e)
+// stat fills e, the regular file of r, with what its record held.
+func (*lent) stat(text []byte, r lentName, e *Entry) error {
+	readStamp(text, r, e)
 	return nil
 }
+
+// handle is the directory a lent listing is of.
+type handle struct{ fd uintptr }

@@ -45,8 +45,8 @@ func (l *Lister) Lend(fd uintptr, name string) (Listing, error) {
 
 // A Listing is a directory's entries as [Lister.Lend] lends them, by index
 // from 0 to Len()-1, in the order the system gave them until SortByName. It
-// is valid until the next call on its Lister. Until then several goroutines may
-// read it at once, by any method but SortByName. The zero Listing is empty.
+// is valid until the next call on its Lister, and as the Lister it is for one
+// goroutine at a time. The zero Listing is empty.
 type Listing struct {
 	s    *lent
 	text []byte
@@ -81,11 +81,12 @@ func (ls Listing) Flags(i int) NameFlags { return ls.recs[i].flags }
 // leaves it out; one replaced by something else is returned with its new
 // Type. An error is an *os.PathError as AppendHandle's.
 func (ls Listing) Stat(i int) (Entry, error) {
-	e := Entry{Name: ls.Name(i), Type: ls.Type(i)}
-	if ls.recs[i].kind != dtRegular || ls.s.names {
+	r := ls.recs[i]
+	e := Entry{Name: r.in(ls.text), Type: kindModes[r.kind&15]}
+	if r.kind != dtRegular || ls.s.names {
 		return e, nil
 	}
-	err := ls.stat(i, &e)
+	err := ls.s.stat(ls.text, r, &e)
 	return e, err
 }
 
@@ -186,7 +187,7 @@ type lent struct {
 	used  int        // the bytes of text the last listing filled
 	idle  int        // the bytes read since the last listing that needed what is kept
 
-	fd    uintptr
+	handle
 	dir   []byte // the directory's name, a copy
 	names bool
 }
