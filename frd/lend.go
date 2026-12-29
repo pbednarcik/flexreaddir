@@ -199,8 +199,9 @@ type lent struct {
 
 // begin readies s for a listing of dir. Past what is always kept it lets go of
 // all it holds once the listings that needed less than a quarter of it have
-// read as many bytes, so that the memory made again is never more than what
-// was listed; each counts as the least it offered the kernel. Text, records and
+// read twice as many bytes, for a buffer grown by doubling makes twice its
+// size, and the memory made again is never more than what was listed; each
+// counts as the least it offered the kernel. Text, records and
 // pairs are each weighed only where they are past what is kept: a Lister may
 // never sort, or list many names within its own buffer. Records take a third of
 // the text at most, except where a text is packed and may hold a short name
@@ -214,7 +215,7 @@ func (s *lent) begin(fd uintptr, dir string, namesOnly bool) {
 		} else {
 			s.idle = 0
 		}
-		if s.idle >= max(cap(s.text), cap(s.recs)*int(unsafe.Sizeof(lentName{})), cap(s.pairs)*int(unsafe.Sizeof(sortPair{}))) {
+		if s.idle/2 >= max(cap(s.text), cap(s.recs)*int(unsafe.Sizeof(lentName{})), cap(s.pairs)*int(unsafe.Sizeof(sortPair{}))) {
 			s.text, s.recs, s.pairs, s.idle = nil, nil, nil, 0
 		}
 	}

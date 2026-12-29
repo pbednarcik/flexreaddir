@@ -321,7 +321,7 @@ func TestAKindIsTheTypeItCameFrom(t *testing.T) {
 }
 
 // What a large listing made is let go once the small ones since have together
-// read as much as it holds, and a large one between them begins that anew.
+// read twice what it holds, and a large one between them begins that anew.
 func TestALentListingLetsGoWhatSmallOnesHaveNoUseFor(t *testing.T) {
 	const size = 4 * textKept
 	s := &lent{
@@ -337,7 +337,7 @@ func TestALentListingLetsGoWhatSmallOnesHaveNoUseFor(t *testing.T) {
 		}
 		return s.text != nil
 	}
-	few := size/textRoom - 1 // each counts as the least it offered the kernel
+	few := 2*size/textRoom - 1 // each counts as the least it offered the kernel
 	for round := range 2 {
 		for i := range few {
 			if !held(i % 100) {
@@ -352,11 +352,11 @@ func TestALentListingLetsGoWhatSmallOnesHaveNoUseFor(t *testing.T) {
 	for held(size/4 - 1) {
 		n++
 	}
-	if n != 4 {
-		t.Errorf("let go at listing %d of just under a quarter, want the fifth", n+1)
+	if n != 8 {
+		t.Errorf("let go at listing %d of just under a quarter, want the ninth", n+1)
 	}
 	s = &lent{text: make([]byte, textKept), recs: make([]lentName, 1, recsKept), pairs: make([]sortPair, pairsKept)}
-	for range 2 * textKept / textRoom {
+	for range 4 * textKept / textRoom {
 		if !held(0) {
 			t.Fatal("what a small listing takes was let go")
 		}
@@ -383,8 +383,9 @@ func TestWhatALargeListingMadeIsLetGoWhereItMadeButOne(t *testing.T) {
 			s.begin(0, "", false)
 			return s.recs != nil
 		}
-		// As many as read all it holds, each counted as the least it offered the kernel.
-		most := max(c.text, 8*c.recs, 16*c.pairs) / textRoom
+		// As many as read twice what it holds, as much as growing to it makes, each counted as the least it offered
+		// the kernel.
+		most := 2 * max(c.text, 8*c.recs, 16*c.pairs) / textRoom
 		for round := range 2 {
 			for i := range most - 1 {
 				if !kept(1, 5) {
