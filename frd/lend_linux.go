@@ -85,7 +85,8 @@ func (ls Listing) stat(i int, e *Entry) error {
 		}
 	}
 	if err := statx(int(ls.s.fd), name, &stx, statxMask); err != nil {
-		return &os.PathError{Op: "statx", Path: filepath.Join(ls.s.dir, e.Name), Err: err}
+		// Join answers its one part as it is where the directory has no name.
+		return &os.PathError{Op: "statx", Path: filepath.Join(ls.s.dir, string(name)), Err: err}
 	}
 	fillStat(e, &stx, false)
 	return nil
