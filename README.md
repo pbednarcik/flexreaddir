@@ -97,7 +97,7 @@ standard library's listing, not with tree walkers.
 
 | | macOS | Linux | Windows |
 |---|---|---|---|
-| CPU | Apple M5 Max, 18 cores (6 super, 12 performance) | AMD Ryzen 9 5950X, Zen 3, 16 vCPUs | AMD Ryzen 9 9950X, Zen 5, 16 cores, 32 threads |
+| CPU | Apple M5 Max, 18 cores (6 super, 12 performance) | AMD Ryzen 9 5950X, Zen 3, 16 vCPUs; 8 for the [`Lend`](#listerlend) table | AMD Ryzen 9 9950X, Zen 5, 16 cores, 32 threads |
 | Memory | 128 GB | 32 GB | 96 GB |
 | System | macOS 27.0.1 | Debian 13, kernel 6.12, a KVM guest on Proxmox VE 9.2 | Windows 11 Pro |
 | Storage | APFS on the internal SSD | ext4 on a virtio disk backed by a ZFS zvol | NTFS on an Intel Optane P5800X, a RAM block cache in front of it |
@@ -376,6 +376,10 @@ keeps a copy.
 > A `Listing`, every name taken from it and every `Entry` its `Stat` returns are
 > **valid until the next call on the Lister**, whichever method that is; the
 > call writes over them. Keep a `strings.Clone` of a name, never the name.
+>
+> A `Listing` is **for one goroutine at a time**, as its Lister is, and that
+> holds for the methods that only read: on Linux two `Stat`s at once may give
+> one file the size and times of the other.
 
 | Method | What it answers |
 |---|---|
@@ -438,7 +442,7 @@ unless many small ones follow it. A directory whose records take more than 1 GiB
 is refused with `syscall.EOVERFLOW`.
 
 One directory listed again and again on one handle, on the Linux machine
-[above](#machines-and-method), lower is better:
+[above](#machines-and-method) with 8 of its vCPUs, lower is better:
 
 | | Files | `AppendHandle` | `Lend` | Time saved |
 |---|---:|---:|---:|---:|
