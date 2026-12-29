@@ -11,29 +11,42 @@ import (
 // Lend lists the directory open at fd as [Lister.AppendHandle] does, and
 // lends the result instead of making an Entry for each name: a [Listing] is
 // small records over the bytes the system wrote. It copies no name on macOS
-// and Linux and, once the Lister has listed a directory as large, allocates
-// nothing.
+// and Linux, and allocates nothing where the memory the Lister keeps is large
+// enough.
 //
 // The Listing, every name taken from it and every Entry its Stat returns are
 // valid until the next call on the Lister, Lend, AppendDir or AppendHandle,
 // which writes over them; a name kept longer is copied with [strings.Clone].
 //
-// The handle's position, [Lister.Rewind], [Lister.Names] and name act as in
-// AppendHandle, and so do errors, which come with the entries read before
-// them. What differs is a file's stamps, its size, times and id: Lend reads
-// none itself, and [Listing.Stat] answers them one entry at a time. A
-// directory whose records take more than 1 GiB is refused with
-// syscall.EOVERFLOW.
+// The handle's position, [Lister.Rewind] and [Lister.Names] act as in
+// AppendHandle, and so does name, of which the Lister keeps a copy, so it may
+// be one it lent. Errors come with the entries read before them. A directory
+// whose records take more than 1 GiB is refused with syscall.EOVERFLOW.
 //
-// The Lister keeps the memory a large directory took until a call to Lend
-// follows a listing that filled less than a quarter of it.
+// What differs is a file's stamps, its size, times and id, which
+// [Listing.Stat] answers one entry at a time. On macOS and Windows they come
+// with the directory's records, so a caller who wants names alone sets Names
+// here too. On Linux Lend reads none, and Stat asks the kernel: what
+// AppendHandle meets as it stats each file, a removed one or a directory that
+// may be read but not searched, Lend does not see and Stat does.
+//
+// So on Linux the handle is in use until the last Stat. One taken from
+// [os.File.Fd] needs that File kept reachable until then, by
+// [runtime.KeepAlive] after the last Stat: its finalizer closes the
+// descriptor, and Stat would answer from whatever directory is given the
+// number next.
+//
+// The Lister keeps the memory a large directory took until the smaller ones
+// listed since have together read as much, so a walk that meets large and
+// small ones in turn does not make it again for each.
 func (l *Lister) Lend(fd uintptr, name string) (Listing, error) {
 	return l.lend(fd, name)
 }
 
 // A Listing is a directory's entries as [Lister.Lend] lends them, by index
 // from 0 to Len()-1, in the order the system gave them until SortByName. It
-// is valid until the next call on its Lister. The zero Listing is empty.
+// is valid until the next call on its Lister. Until then several goroutines may
+// read it at once, by any method but SortByName. The zero Listing is empty.
 type Listing struct {
 	s    *lent
 	text []byte
@@ -60,8 +73,10 @@ func (ls Listing) Flags(i int) NameFlags { return ls.recs[i].flags }
 //
 // A regular file's stamps came with the directory's own records on macOS and
 // Windows, so there Stat reads them from memory and never fails. On Linux it
-// is one statx of the name in the directory, so the handle given to Lend must
-// still be open, and a caller asks only for the files it wants. A file that
+// is one statx of the name in the directory, so a caller asks only for the
+// files it wants, and the handle given to Lend must still be open: one from
+// [os.File.Fd] with its File kept reachable past the last Stat, by
+// [runtime.KeepAlive]. A file that
 // is gone by then is an error matching [fs.ErrNotExist], where AppendHandle
 // leaves it out; one replaced by something else is returned with its new
 // Type. An error is an *os.PathError as AppendHandle's.
@@ -169,25 +184,31 @@ type lent struct {
 	recs  []lentName // the entries
 	pairs []sortPair // what a sort works in
 	used  int        // the bytes of text the last listing filled
+	idle  int        // the bytes read since the last listing that needed what is kept
 
 	fd    uintptr
-	dir   string
+	dir   []byte // the directory's name, a copy
 	names bool
 }
 
-// begin readies s for a listing of dir, letting go of what the last one had
-// no use for: a slice past what is always kept, less than a quarter full. The
-// records go with their text, whose length bounds theirs: long names leave
-// most of them unused in a text that is full.
+// begin readies s for a listing of dir. Past what is always kept it lets go of
+// all it holds once the listings that needed less than a quarter of it have
+// read as many bytes, so that the memory made again is never more than what
+// was listed; each counts as the least it offered the kernel. A sort takes two
+// pairs a name.
 func (s *lent) begin(fd uintptr, dir string, names bool) {
-	if cap(s.text) > textKept && s.used < cap(s.text)/4 {
-		s.text, s.recs = nil, nil
-	}
-	if n := len(s.recs); cap(s.pairs) > pairsKept && n < cap(s.pairs)/8 { // a sort takes two pairs a name
-		s.pairs = nil
+	if cap(s.text) > textKept || cap(s.pairs) > pairsKept {
+		if s.used < cap(s.text)/4 && len(s.recs) < cap(s.pairs)/8 {
+			s.idle += max(s.used, textRoom)
+		} else {
+			s.idle = 0
+		}
+		if s.idle >= max(cap(s.text), cap(s.pairs)*int(unsafe.Sizeof(sortPair{}))) {
+			s.text, s.recs, s.pairs, s.idle = nil, nil, nil, 0
+		}
 	}
 	s.recs, s.used = s.recs[:0], 0
-	s.fd, s.dir, s.names = fd, dir, names
+	s.fd, s.dir, s.names = fd, append(s.dir[:0], dir...), names
 }
 
 // grown is a buffer twice as long as buf that begins with its first n bytes.

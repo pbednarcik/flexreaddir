@@ -28,7 +28,7 @@
   operating system's time.
 - **Lent, not made, for a walker.** `Lister.Lend` answers a directory as small
   records over the bytes the system wrote, with no name copied on macOS and
-  Linux and nothing allocated once warm.
+  Linux and nothing allocated where the last directories were as large.
 - **A handful of allocations** per listing, whatever its size: 4 or 5 for
   1,000 files, where the standard library makes 2,000 to 5,000.
 - **SIMD on Windows.** Names are decoded from UTF-16 with AVX2 or SSE2, tested
@@ -368,8 +368,9 @@ const (
 ```
 
 `Lend` takes what [`AppendHandle`](#lister) takes after `dst`, reads the same
-entries in the same order and fails with the same errors, but makes no `Entry`:
-the result is records of eight bytes over the bytes the system wrote.
+entries in the same order, but makes no `Entry`: the result is records of eight
+bytes over the bytes the system wrote. `name` may be one the Lister lent, for it
+keeps a copy.
 
 > [!IMPORTANT]
 > A `Listing`, every name taken from it and every `Entry` its `Stat` returns are
@@ -385,14 +386,26 @@ the result is records of eight bytes over the bytes the system wrote.
 | `Stat(i)` | The `Entry` that `AppendHandle` would have listed, its `Name` lent: size, times and file id for a regular file, name and type for anything else and under `Names`. |
 | `SortByName()` | Sorts the listing in place, in the order and with the stability of the function [`SortByName`](#comparename-and-sortbyname). |
 
+Until the Lister's next call several goroutines may read one `Listing` at once,
+by any method but `SortByName`.
+
 What `Stat` costs is the platform's:
 
 - **macOS and Windows** list the stamps with the names, so it is a read of
-  memory and never fails.
+  memory and never fails. A caller who wants names alone still sets `Names`,
+  which spares the kernel reading them.
 - **Linux** makes one `statx` for it, so a walker that turns a file away pays
-  nothing for it. The handle given to `Lend` must still be open. A file removed
-  meanwhile is an error matching `fs.ErrNotExist`, where `AppendHandle` leaves
-  it out; one replaced by something else comes with its new `Type`.
+  nothing for it. What `AppendHandle` meets as it stats each file, `Stat` meets
+  and `Lend` does not: a file removed meanwhile is an error matching
+  `fs.ErrNotExist`, where `AppendHandle` leaves it out; one replaced by
+  something else comes with its new `Type`; and a directory that may be read but
+  not searched is lent without an error, then each `Stat` in it fails.
+
+> [!WARNING]
+> On Linux the handle given to `Lend` is in use **until the last `Stat`**, not
+> until `Lend` returns. One taken from `os.File.Fd` needs `runtime.KeepAlive`
+> of its `os.File` after that `Stat`: the finalizer closes the descriptor, and
+> `Stat` would answer from whatever directory is given the number next.
 
 ```go
 var l frd.Lister
@@ -416,15 +429,16 @@ for _, dir := range dirs { // each opened by the walker
 			large = append(large, strings.Clone(e.Name))
 		}
 	}
+	runtime.KeepAlive(dir) // Stat used its descriptor
 }
 ```
 
-Once the Lister has listed, and sorted, a directory as large, none of it
-allocates. A directory larger than the Lister's 64 KiB buffer is read into one
-that doubles until it fits, so all its names are valid together. The Lister
-keeps that memory until a call follows a listing that filled less than a
-quarter of it. A directory whose records take more than 1 GiB is refused with
-`syscall.EOVERFLOW`.
+A directory larger than the Lister's 64 KiB buffer is read into one that doubles
+until it fits, so all its names are valid together. The Lister keeps that memory
+until the smaller directories listed since have together read as much, so a walk
+over large and small ones in turn allocates nothing once it has met a large one,
+unless many small ones follow it. A directory whose records take more than 1 GiB
+is refused with `syscall.EOVERFLOW`.
 
 One directory listed again and again on one handle, on the Linux machine
 [above](#machines-and-method), lower is better:

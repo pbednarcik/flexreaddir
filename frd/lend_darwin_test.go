@@ -2,9 +2,11 @@ package frd
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -35,16 +37,20 @@ func TestLendInDevFdIsAppendHandles(t *testing.T) {
 }
 
 // On volumes that give no change time, or ids that do not persist, a stamp
-// is what AppendHandle lists.
+// is what AppendHandle lists, and a call that returned few records was not
+// always the last: only a directory of several buffers shows it.
 func TestLendOnOtherVolumesIsAppendHandles(t *testing.T) {
-	for _, format := range []string{"HFS+", "MS-DOS"} {
+	for _, format := range []string{"HFS+", "MS-DOS", "ExFAT"} {
 		t.Run(format, func(t *testing.T) {
-			dir := filepath.Join(mountedImage(t, format), "sub") // FAT's root holds few names
+			dir := filepath.Join(mountedImageOf(t, format, "96m"), "sub") // FAT's root holds few names
 			if err := os.Mkdir(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			const files = 60
-			makeFiles(t, dir, files, variedName)
+			files := 3000
+			if format == "HFS+" {
+				files = 8000 // whose short calls are rarer
+			}
+			makeFiles(t, dir, files, func(i int) string { return fmt.Sprintf("%06d-%s", i, strings.Repeat("x", i*37%60)) })
 			for _, names := range []bool{false, true} {
 				entries, lent := both(t, dir, names)
 				if len(entries) < files || !slices.Equal(lent, entries) {

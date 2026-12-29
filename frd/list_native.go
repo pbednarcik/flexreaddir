@@ -107,7 +107,10 @@ func (l *Lister) lend(fd uintptr, name string) (Listing, error) {
 	s := &l.lent
 	s.begin(fd, name, l.Names)
 	text, err := s.read(l.buffer(), l.Rewind)
-	return Listing{s: s, text: text, recs: s.recs}, pathError(err, name, l.op())
+	if err != nil {
+		err = pathError(err, string(s.dir), l.op())
+	}
+	return Listing{s: s, text: text, recs: s.recs}, err
 }
 
 // pathError names the directory in err under op, the listing call; readAll

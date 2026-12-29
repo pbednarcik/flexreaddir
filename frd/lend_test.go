@@ -320,27 +320,46 @@ func TestAKindIsTheTypeItCameFrom(t *testing.T) {
 	}
 }
 
-// What a listing outgrew is let go once a listing has had no use for it.
-func TestALentListingLetsGoWhatTheNextHasNoUseFor(t *testing.T) {
-	// Long names: a text in use, and few of its records.
+// What a large listing made is let go once the small ones since have together
+// read as much as it holds, and a large one between them begins that anew.
+func TestALentListingLetsGoWhatSmallOnesHaveNoUseFor(t *testing.T) {
+	const size = 4 * textKept
 	s := &lent{
-		text:  make([]byte, 4*textKept),
-		recs:  make([]lentName, pairsKept, textKept),
+		text:  make([]byte, size),
+		recs:  make([]lentName, 1, textKept),
 		pairs: make([]sortPair, 2*pairsKept),
-		used:  3 * textKept,
 	}
-	s.begin(0, "", false)
-	if s.text == nil || cap(s.recs) != textKept || s.pairs == nil || s.used != 0 || len(s.recs) != 0 {
-		t.Errorf("after a large listing: %d bytes, %d records, %d pairs; want them kept", len(s.text), cap(s.recs), cap(s.pairs))
+	held := func(used int) bool {
+		s.used = used
+		s.begin(0, "", false)
+		if s.used != 0 || len(s.recs) != 0 || (s.text == nil) != (s.recs == nil) || (s.text == nil) != (s.pairs == nil) {
+			t.Fatalf("after %d bytes: %d of text, %d records, %d pairs, %d used", used, len(s.text), cap(s.recs), cap(s.pairs), s.used)
+		}
+		return s.text != nil
 	}
-	s.begin(0, "", false)
-	if s.text != nil || s.recs != nil || s.pairs != nil {
-		t.Errorf("after an empty listing: %d bytes, %d records, %d pairs; want them let go", len(s.text), cap(s.recs), cap(s.pairs))
+	few := size/textRoom - 1 // each counts as the least it offered the kernel
+	for round := range 2 {
+		for i := range few {
+			if !held(i % 100) {
+				t.Fatalf("round %d: let go after %d small listings", round, i+1)
+			}
+		}
+		if !held(size / 4) {
+			t.Fatalf("round %d: let go after a listing that filled a quarter", round)
+		}
+	}
+	n := 0
+	for held(size/4 - 1) {
+		n++
+	}
+	if n != 4 {
+		t.Errorf("let go at listing %d of just under a quarter, want the fifth", n+1)
 	}
 	s = &lent{text: make([]byte, textKept), recs: make([]lentName, 1, textKept), pairs: make([]sortPair, pairsKept)}
-	s.begin(0, "", false)
-	if s.text == nil || cap(s.recs) != textKept || s.pairs == nil {
-		t.Error("what a small listing takes was let go")
+	for range 2 * textKept / textRoom {
+		if !held(0) {
+			t.Fatal("what a small listing takes was let go")
+		}
 	}
 }
 

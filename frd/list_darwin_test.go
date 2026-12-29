@@ -69,6 +69,12 @@ func TestAVolumeWhoseIDsDoNotPersistListsNoFileIDs(t *testing.T) {
 // fails. A test may detach the image itself.
 func mountedImage(t *testing.T, fs string) string {
 	t.Helper()
+	return mountedImageOf(t, fs, "8m")
+}
+
+// mountedImageOf is mountedImage for an image of size, as hdiutil takes one.
+func mountedImageOf(t *testing.T, fs, size string) string {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("attaches a disk image")
 	}
@@ -78,7 +84,7 @@ func mountedImage(t *testing.T, fs string) string {
 	}
 	dir := t.TempDir()
 	img, mnt := filepath.Join(dir, "image.dmg"), filepath.Join(dir, "mnt")
-	if out, err := exec.Command(hdiutil, "create", "-quiet", "-size", "8m", "-fs", fs, "-volname", "FRD", img).CombinedOutput(); err != nil {
+	if out, err := exec.Command(hdiutil, "create", "-quiet", "-size", size, "-fs", fs, "-volname", "FRD", img).CombinedOutput(); err != nil {
 		t.Skipf("hdiutil create -fs %s: %v: %s", fs, err, out)
 	}
 	if out, err := exec.Command(hdiutil, "attach", "-quiet", "-nobrowse", "-mountpoint", mnt, img).CombinedOutput(); err != nil {

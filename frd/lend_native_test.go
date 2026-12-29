@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -284,4 +285,62 @@ func TestStatUnderNamesAsksNothing(t *testing.T) {
 			t.Errorf("Stat = %+v, %v; want a name and a type", e, err)
 		}
 	}
+}
+
+// An error of Lend's holds a name of its own, for a caller that passes one the
+// Lister lent it.
+func TestLendsErrorKeepsItsName(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	for _, name := range []string{filepath.Join(dir, "first.go"), filepath.Join(other, "after.go")} {
+		if err := os.WriteFile(name, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in, next, file := openRaw(t, dir), openRaw(t, other), openRaw(t, filepath.Join(dir, "first.go"))
+	defer mustCloseRaw(t, in)
+	defer mustCloseRaw(t, next)
+	defer mustCloseRaw(t, file)
+	var l Lister
+	ls, err := l.Lend(in, dir)
+	if err != nil || ls.Len() != 1 {
+		t.Fatalf("%d names, %v", ls.Len(), err)
+	}
+	_, failed := l.Lend(file, ls.Name(0))
+	if _, err := l.Lend(next, other); err != nil {
+		t.Fatal(err)
+	}
+	if pe, ok := errors.AsType[*os.PathError](failed); !ok || pe.Path != "first.go" {
+		t.Errorf("the kept error is %v, want one naming first.go", failed)
+	}
+}
+
+// Several goroutines may read one Listing at once.
+func TestAListingIsReadByManyAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	const files, readers = 200, 4
+	for i := range files {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%03d.go", i)), make([]byte, i), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fd := openRaw(t, dir)
+	defer mustCloseRaw(t, fd)
+	var l Lister
+	ls, err := l.Lend(fd, dir)
+	if err != nil || ls.Len() != files {
+		t.Fatalf("%d names, %v", ls.Len(), err)
+	}
+	ls.SortByName()
+	var wg sync.WaitGroup
+	for range readers {
+		wg.Go(func() {
+			for i := range files {
+				if e, err := ls.Stat(i); err != nil || e.Size != int64(i) || e.Name != fmt.Sprintf("%03d.go", i) {
+					t.Errorf("entry %d is %+v, %v", i, e, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
