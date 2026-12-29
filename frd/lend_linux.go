@@ -70,7 +70,8 @@ func (s *lent) typeOf(name []byte, e *Entry) (bool, error) {
 
 // stat fills e, the regular file of r, by a statx of its name where the kernel
 // wrote it, its NUL after it. The call is made here by package syscall, whose
-// functions take their arguments in registers where unix's do not. What it does not answer is statx's to settle.
+// functions take their arguments in registers where unix's do not. What it does
+// not answer is statx's to settle.
 func (s *lent) stat(text []byte, r lentName, e *Entry) error {
 	name := text[r.off:][:r.size]
 	if !noStatx.Load() {

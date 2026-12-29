@@ -81,9 +81,9 @@ func (ls Listing) Flags(i int) NameFlags { return ls.recs[i].flags }
 // something else is returned with its new Type. An error is an *os.PathError
 // as AppendHandle's.
 //
-// Two goroutines must not call Stat on one Lister's Listing at once: the
-// kernel answers into memory of the Lister's, and one file would be given the
-// other's stamps.
+// Two goroutines must not call Stat on one Lister's Listing at once: on Linux
+// the kernel answers into memory of the Lister's, and one file would be given
+// the other's stamps.
 func (ls Listing) Stat(i int) (Entry, error) {
 	r := ls.recs[i]
 	e := Entry{Name: r.in(ls.text), Type: kindModes[r.kind&15]}
@@ -200,11 +200,11 @@ type lent struct {
 // begin readies s for a listing of dir. Past what is always kept it lets go of
 // all it holds once the listings that needed less than a quarter of it have
 // read as many bytes, so that the memory made again is never more than what
-// was listed; each counts as the least it offered the kernel. Text,
-// records and pairs are each weighed only where they are past what is kept: a
-// Lister may never sort, or list many names within its own buffer. Records take
-// a third of the text at most, except on Windows, whose text may hold a short
-// name alone, and a sort takes two pairs a name.
+// was listed; each counts as the least it offered the kernel. Text, records and
+// pairs are each weighed only where they are past what is kept: a Lister may
+// never sort, or list many names within its own buffer. Records take a third of
+// the text at most, except on Windows, whose text may hold a short name alone,
+// and a sort takes two pairs a name.
 func (s *lent) begin(fd uintptr, dir string, namesOnly bool) {
 	text, recs, pairs := cap(s.text) > textKept, cap(s.recs) > recsKept, cap(s.pairs) > pairsKept
 	if text || recs || pairs {
