@@ -44,7 +44,8 @@ type Lister struct {
 	// so list a shared handle from one goroutine at a time.
 	Rewind bool
 
-	buf []byte // what the kernel fills, allocated on first use
+	buf  []byte // what the kernel fills, allocated on first use
+	lent lent   // what Lend lends
 }
 
 // listers lend the function AppendDir a Lister and its buffer.
@@ -89,12 +90,24 @@ func (l *Lister) appendHandle(dst []Entry, fd uintptr, name string) ([]Entry, er
 }
 
 func (l *Lister) read(dst []Entry, fd uintptr) ([]Entry, error) {
+	return readAll(dst, fd, l.buffer(), l.Names, l.Rewind)
+}
+
+// buffer is the Lister's buffer, made on first use.
+func (l *Lister) buffer() []byte {
 	if l.buf == nil {
 		// Heap-allocated, so 8-byte aligned: every Windows listing class
 		// requires it (ERROR_NOACCESS otherwise).
 		l.buf = make([]byte, bufferBytes)
 	}
-	return readAll(dst, fd, l.buf, l.Names, l.Rewind)
+	return l.buf
+}
+
+func (l *Lister) lend(fd uintptr, name string) (Listing, error) {
+	s := &l.lent
+	s.begin(fd, name, l.Names)
+	text, err := s.read(l.buffer(), l.Rewind)
+	return Listing{s: s, text: text, recs: s.recs}, pathError(err, name, l.op())
 }
 
 // pathError names the directory in err under op, the listing call; readAll

@@ -1,0 +1,308 @@
+package frd
+
+import (
+	"encoding/binary"
+	"io/fs"
+	"math/bits"
+	"syscall"
+	"unsafe"
+)
+
+// Lend lists the directory open at fd as [Lister.AppendHandle] does, and
+// lends the result instead of making an Entry for each name: a [Listing] is
+// small records over the bytes the system wrote. It copies no name on macOS
+// and Linux and, once the Lister has listed a directory as large, allocates
+// nothing.
+//
+// The Listing, every name taken from it and every Entry its Stat returns are
+// valid until the next call on the Lister, Lend, AppendDir or AppendHandle,
+// which writes over them; a name kept longer is copied with [strings.Clone].
+//
+// The handle's position, [Lister.Rewind], [Lister.Names] and name act as in
+// AppendHandle, and so do errors, which come with the entries read before
+// them. What differs is a file's stamps, its size, times and id: Lend reads
+// none itself, and [Listing.Stat] answers them one entry at a time. A
+// directory whose records take more than 1 GiB is refused with
+// syscall.EOVERFLOW.
+//
+// The Lister keeps the memory a large directory took until a call to Lend
+// follows a listing that filled less than a quarter of it.
+func (l *Lister) Lend(fd uintptr, name string) (Listing, error) {
+	return l.lend(fd, name)
+}
+
+// A Listing is a directory's entries as [Lister.Lend] lends them, by index
+// from 0 to Len()-1, in the order the system gave them until SortByName. It
+// is valid until the next call on its Lister. The zero Listing is empty.
+type Listing struct {
+	s    *lent
+	text []byte
+	recs []lentName
+}
+
+// Len is the number of entries; "." and ".." are not among them.
+func (ls Listing) Len() int { return len(ls.recs) }
+
+// Name is entry i's name within its directory, lent: it is valid until the
+// next call on the Lister, which may change its bytes. Keep a
+// [strings.Clone] of it, never the string itself.
+func (ls Listing) Name(i int) string { return ls.recs[i].in(ls.text) }
+
+// Type is entry i's type, as [Entry].Type holds it.
+func (ls Listing) Type(i int) fs.FileMode { return kindModes[ls.recs[i].kind&15] }
+
+// Flags is what Lend saw of entry i's name as it read it.
+func (ls Listing) Flags(i int) NameFlags { return ls.recs[i].flags }
+
+// Stat returns entry i as AppendHandle would have listed it, its Name lent.
+// For anything but a regular file, and under [Lister.Names], that is its name
+// and type alone, and costs no system call.
+//
+// A regular file's stamps came with the directory's own records on macOS and
+// Windows, so there Stat reads them from memory and never fails. On Linux it
+// is one statx of the name in the directory, so the handle given to Lend must
+// still be open, and a caller asks only for the files it wants. A file that
+// is gone by then is an error matching [fs.ErrNotExist], where AppendHandle
+// leaves it out; one replaced by something else is returned with its new
+// Type. An error is an *os.PathError as AppendHandle's.
+func (ls Listing) Stat(i int) (Entry, error) {
+	e := Entry{Name: ls.Name(i), Type: ls.Type(i)}
+	if ls.recs[i].kind != dtRegular || ls.s.names {
+		return e, nil
+	}
+	err := ls.stat(i, &e)
+	return e, err
+}
+
+// SortByName sorts the Listing in place by name, byte by byte, the order
+// [SortByName] gives, equal names as they came. It allocates nothing once the
+// Lister has sorted a listing as long. The indices of all its copies change.
+func (ls Listing) SortByName() {
+	if len(ls.recs) > 1 {
+		ls.s.sort(ls.text, ls.recs)
+	}
+}
+
+// NameFlags is what is known of a name without reading it again.
+type NameFlags uint8
+
+const (
+	// NameNonASCII says the name holds a byte over 0x7F.
+	NameNonASCII NameFlags = 1 << iota
+	// NameDot says the name begins with a dot.
+	NameDot
+)
+
+// lentName is one entry: where its name lies in the listing's text, its type
+// as a kind, and its flags.
+type lentName struct {
+	off   uint32
+	size  uint16
+	kind  uint8
+	flags NameFlags
+}
+
+// in is the name in text, checked, so that a record read after its time gives
+// a wrong name or a panic and never memory that is not text's.
+func (r lentName) in(text []byte) string {
+	_ = text[:int(r.off)+int(r.size)]
+	return unsafe.String((*byte)(unsafe.Add(unsafe.Pointer(unsafe.SliceData(text)), r.off)), int(r.size))
+}
+
+// A kind is a DT_* type, so that a dirent's needs no translation; the two
+// Windows types with no DT_* take values no system uses.
+const (
+	kindDirIrregular = 3 // a directory under a reparse tag of no known type
+	kindDirSocket    = 5
+)
+
+// kindModes is each kind's type bits, as direntryMode and attrMode give them.
+var kindModes = [16]fs.FileMode{
+	dtFifo:           fs.ModeNamedPipe,
+	dtChar:           fs.ModeDevice | fs.ModeCharDevice,
+	kindDirIrregular: fs.ModeDir | fs.ModeIrregular,
+	dtDir:            fs.ModeDir,
+	kindDirSocket:    fs.ModeDir | fs.ModeSocket,
+	dtBlock:          fs.ModeDevice,
+	dtRegular:        0,
+	dtLink:           fs.ModeSymlink,
+	dtSocket:         fs.ModeSocket,
+	dtWhiteout:       fs.ModeIrregular,
+}
+
+// kindOf is the kind whose mode is m.
+func kindOf(m fs.FileMode) uint8 {
+	switch m {
+	case 0:
+		return dtRegular
+	case fs.ModeDir:
+		return dtDir
+	case fs.ModeSymlink:
+		return dtLink
+	case fs.ModeNamedPipe:
+		return dtFifo
+	case fs.ModeSocket:
+		return dtSocket
+	case fs.ModeDevice | fs.ModeCharDevice:
+		return dtChar
+	case fs.ModeDevice:
+		return dtBlock
+	case fs.ModeDir | fs.ModeIrregular:
+		return kindDirIrregular
+	case fs.ModeDir | fs.ModeSocket:
+		return kindDirSocket
+	}
+	return dtWhiteout
+}
+
+const (
+	textSlack = 8       // bytes past the last name in a text, so a word read at any name lies in it
+	textRoom  = 4096    // the least a buffer offers the kernel, more than any record takes
+	textMax   = 1 << 30 // the most a text grows to, well within lentName.off
+	textKept  = 64 << 10
+	recsKept  = textKept / 16
+	pairsKept = 2 * 1024
+)
+
+// lent is what a Lister keeps of the listing it lends.
+type lent struct {
+	text  []byte     // the bytes the names lie in, once they outgrow the Lister's buffer; on Windows always
+	recs  []lentName // the entries
+	pairs []sortPair // what a sort works in
+	used  int        // the bytes of text the last listing filled
+
+	fd    uintptr
+	dir   string
+	names bool
+}
+
+// begin readies s for a listing of dir, letting go of what the last one had
+// no use for: a slice past what is always kept, less than a quarter full.
+func (s *lent) begin(fd uintptr, dir string, names bool) {
+	if cap(s.text) > textKept && s.used < cap(s.text)/4 {
+		s.text = nil
+	}
+	n := len(s.recs)
+	if cap(s.recs) > recsKept && n < cap(s.recs)/4 {
+		s.recs = nil
+	}
+	if cap(s.pairs) > pairsKept && n < cap(s.pairs)/8 { // a sort takes two pairs a name
+		s.pairs = nil
+	}
+	s.recs, s.used = s.recs[:0], 0
+	s.fd, s.dir, s.names = fd, dir, names
+}
+
+// grown is a buffer twice as long as buf that begins with its first n bytes.
+func grown(buf []byte, n int) ([]byte, error) {
+	if len(buf) > textMax/2 {
+		return nil, syscall.EOVERFLOW
+	}
+	b := make([]byte, 2*len(buf))
+	copy(b, buf[:n])
+	return b, nil
+}
+
+const (
+	ones  = 0x0101010101010101
+	highs = 0x8080808080808080
+)
+
+// flagged is the flags of a name that begins with first's low byte and whose
+// bytes gather in high.
+func flagged(first, high uint64) NameFlags {
+	var f NameFlags
+	if high&highs != 0 {
+		f = NameNonASCII
+	}
+	if first&0xff == '.' {
+		f |= NameDot
+	}
+	return f
+}
+
+// spanName reads the name that begins at buf[at:] a word at a time: its
+// length to its NUL, area or more where the area bytes there hold none, and
+// its flags. dots is whether it is "." or "..". buf holds textSlack bytes past
+// the area.
+func spanName(buf []byte, at, area int) (size int, flags NameFlags, dots bool) {
+	var first, high uint64
+	for k := 0; k < area; k += 8 {
+		w := binary.LittleEndian.Uint64(buf[at+k:])
+		z := (w - ones) &^ w & highs
+		if z != 0 {
+			size = k + bits.TrailingZeros64(z)>>3
+			w &= z&-z - 1 // up to the NUL's own high bit, which it has not
+		}
+		if k == 0 {
+			first = w
+		}
+		high |= w
+		if z != 0 {
+			return size, flagged(first, high), first == '.' || first == '.'|'.'<<8
+		}
+	}
+	return area, 0, false
+}
+
+// flagsOf is the flags of a whole name.
+func flagsOf(name []byte) NameFlags {
+	var high uint64
+	rest := name
+	for ; len(rest) >= 8; rest = rest[8:] {
+		high |= binary.LittleEndian.Uint64(rest)
+	}
+	for _, c := range rest {
+		high |= uint64(c)
+	}
+	return flagged(uint64(name[0]), high)
+}
+
+// settle asks stat for the type of each entry from the from-th on whose
+// record gave none, by its name where it lies, NUL after it. An entry stat
+// does not find is dropped; at an error the listing ends before the entry it
+// met.
+func (s *lent) settle(from int, text []byte, stat func(name []byte, e *Entry) (bool, error)) error {
+	kept := s.recs[:from]
+	for _, r := range s.recs[from:] {
+		if r.kind == dtUnknown {
+			var e Entry
+			found, err := stat(text[r.off:][:r.size], &e)
+			if err != nil {
+				s.recs = kept
+				return err
+			}
+			if !found {
+				continue
+			}
+			r.kind = kindOf(e.Type)
+		}
+		kept = append(kept, r)
+	}
+	s.recs = kept
+	return nil
+}
+
+// stampBytes is what a text holds before a regular file's name where the
+// directory's records carry its stamps.
+const stampBytes = 4 * 8
+
+// putStamp writes e's stamps to b.
+func putStamp(b []byte, size, modTime, chgTime int64, fileID uint64) {
+	ne := binary.NativeEndian
+	b = b[:stampBytes]
+	ne.PutUint64(b, uint64(size))
+	ne.PutUint64(b[8:], uint64(modTime))
+	ne.PutUint64(b[16:], uint64(chgTime))
+	ne.PutUint64(b[24:], fileID)
+}
+
+// readStamp fills e with the stamps that lie before the name of r in text.
+func readStamp(text []byte, r lentName, e *Entry) {
+	ne := binary.NativeEndian
+	b := text[int(r.off)-stampBytes:][:stampBytes]
+	e.Size = int64(ne.Uint64(b))
+	e.ModTimeNanos = int64(ne.Uint64(b[8:]))
+	e.ChangeTimeNanos = int64(ne.Uint64(b[16:]))
+	e.FileID = ne.Uint64(b[24:])
+}

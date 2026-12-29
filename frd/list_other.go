@@ -70,3 +70,10 @@ func (l *Lister) appendDir(dst []Entry, dir *os.File) ([]Entry, error) {
 func (l *Lister) appendHandle(dst []Entry, _ uintptr, name string) ([]Entry, error) {
 	return dst, &os.PathError{Op: "AppendHandle", Path: name, Err: errors.ErrUnsupported}
 }
+
+func (l *Lister) lend(_ uintptr, name string) (Listing, error) {
+	return Listing{}, &os.PathError{Op: "Lend", Path: name, Err: errors.ErrUnsupported}
+}
+
+// stat is never reached: no Listing here holds an entry.
+func (ls Listing) stat(int, *Entry) error { return errors.ErrUnsupported }

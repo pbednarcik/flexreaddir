@@ -7,6 +7,12 @@ import (
 	"testing"
 )
 
+// longNames is whether a name is longer than a lent listing takes, which ends
+// there with ErrMalformed.
+func longNames(es []Entry) bool {
+	return slices.ContainsFunc(es, func(e Entry) bool { return len(e.Name) > nameMax })
+}
+
 func FuzzRecords(f *testing.F) {
 	f.Add(records(rec{common: every, file: attrDataLength, name: "a.go", objtype: typeRegular, size: 1}), 1)
 	f.Add(records(rec{common: attrName | attrError, errno: errnoNotExist, name: "gone"}, rec{common: every, name: "d", objtype: typeDir}), 2)
@@ -14,6 +20,9 @@ func FuzzRecords(f *testing.F) {
 		rec{common: every, file: attrDataLength, name: "b.go", objtype: typeRegular, chg: 1, fileID: 2, size: 3}), 2)
 	f.Fuzz(func(t *testing.T, buf []byte, n int) {
 		got, end, err := parseRecords(nil, buf, n, keepIDs)
+		if lent, lentEnd, lentErr := lendRecords(buf, n, keepIDs); !longNames(got) && (!slices.Equal(lent, got) || lentEnd != end || !sameWhy(lentErr, err)) {
+			t.Fatalf("lent %+v to %d, %v; the entries are %+v to %d, %v", lent, lentEnd, lentErr, got, end, err)
+		}
 		if end < 0 || end > len(buf) {
 			t.Fatalf("the records ended at %d of a %d-byte buffer", end, len(buf))
 		}
@@ -36,7 +45,11 @@ func FuzzRecords(f *testing.F) {
 
 func FuzzDirents(f *testing.F) {
 	f.Add(append(dirent(".", dtDir), dirent("a.go", dtRegular)...))
+	f.Add(slices.Concat(dirent("d", dtUnknown), dirent("gone", dtUnknown), dirent("bad", dtUnknown), dirent("A.go", dtRegular)))
 	f.Fuzz(func(t *testing.T, buf []byte) {
+		agreeOnDirents(t, buf, func(buf []byte, stat func([]byte, *Entry) (bool, error)) ([]Entry, error) {
+			return parseDirents(nil, buf, stat, true)
+		}, lendDirents)
 		got, _ := parseDirents(nil, buf, func(name []byte, _ *Entry) (bool, error) {
 			if name[:len(name)+1][len(name)] != 0 {
 				t.Fatalf("%q reached stat without its NUL after it", name)
@@ -49,6 +62,22 @@ func FuzzDirents(f *testing.F) {
 			}
 		}
 	})
+}
+
+// agreeOnDirents fails t unless buf gives the same lent and as entries, and
+// every name reaches stat with its NUL after it.
+func agreeOnDirents(t *testing.T, buf []byte,
+	entries, lent func([]byte, func([]byte, *Entry) (bool, error)) ([]Entry, error)) {
+	stat := func(name []byte, e *Entry) (bool, error) {
+		if name[:len(name)+1][len(name)] != 0 {
+			t.Fatalf("%q reached stat without its NUL after it", name)
+		}
+		return typedByName(name, e)
+	}
+	want, wantErr := entries(buf, stat)
+	if got, err := lent(buf, stat); !slices.Equal(got, want) || !sameWhy(err, wantErr) {
+		t.Fatalf("lent %+v, %v; the entries are %+v, %v", got, err, want, wantErr)
+	}
 }
 
 func FuzzFullInfo(f *testing.F) {
@@ -81,6 +110,9 @@ func FuzzFullInfo(f *testing.F) {
 			if (err == nil) != (wantErr == nil) || !slices.Equal(got, want) {
 				t.Fatalf("names=%v: got %+v, %v; the reference gives %+v, %v", names, got, err, want, wantErr)
 			}
+			if lent, lentErr := lendFullInfo(buf, l, names); !longNames(got) && (!slices.Equal(lent, got) || !sameWhy(lentErr, err)) {
+				t.Fatalf("names=%v: lent %+v, %v; the entries are %+v, %v", names, lent, lentErr, got, err)
+			}
 		}
 	})
 }
@@ -89,6 +121,9 @@ func FuzzDirentries(f *testing.F) {
 	f.Add(slices.Concat(direntry(".", dtDir), direntry("a.go", dtRegular), direntry("odd", dtUnknown)))
 	f.Add(slices.Concat(direntryIno("gone", dtRegular, 0), direntry("wh", dtWhiteout)))
 	f.Fuzz(func(t *testing.T, buf []byte) {
+		agreeOnDirents(t, buf, func(buf []byte, stat func([]byte, *Entry) (bool, error)) ([]Entry, error) {
+			return parseDirentries(nil, buf, stat)
+		}, lendDirentries)
 		got, _ := parseDirentries(nil, buf, func(name []byte, e *Entry) (bool, error) {
 			if name[:len(name)+1][len(name)] != 0 {
 				t.Fatalf("%q reached stat without its NUL after it", name)

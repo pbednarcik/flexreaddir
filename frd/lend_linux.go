@@ -1,0 +1,93 @@
+package frd
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
+
+// direntLeast is the least a linux_dirent64 record takes, padded to eight.
+const direntLeast = (direntHeader + 2 + 7) &^ 7
+
+// read reads the directory to its end into one buffer, buf until its records
+// outgrow it, and returns that buffer, the text of s's entries.
+func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
+	fd := int(s.fd)
+	if err := toStart(fd, rewind); err != nil {
+		return buf, err
+	}
+	if s.text != nil {
+		buf = s.text
+	}
+	for {
+		if len(buf)-textSlack-s.used < textRoom {
+			b, err := grown(buf, s.used)
+			if err != nil {
+				return buf, err
+			}
+			buf, s.text = b, b
+		}
+		// syscall's getdents64, whose call takes its arguments in registers.
+		n, err := syscall.ReadDirent(fd, buf[s.used:len(buf)-textSlack])
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err != nil || n == 0 {
+			return buf, err
+		}
+		s.recs = slices.Grow(s.recs, n/direntLeast)
+		from := len(s.recs)
+		unknown, err := s.addDirents(buf, s.used, s.used+n)
+		if unknown {
+			if serr := s.settle(from, buf, s.typeOf); serr != nil {
+				err = serr
+			}
+		}
+		if err != nil {
+			return buf, err
+		}
+		s.used += n
+	}
+}
+
+// typeOf fills in e the type of name, NUL after it, following no link.
+func (s *lent) typeOf(name []byte, e *Entry) (bool, error) {
+	var stx unix.Statx_t
+	err := statx(int(s.fd), name, &stx, unix.STATX_TYPE)
+	if errors.Is(err, syscall.ENOENT) {
+		return false, nil
+	}
+	if err != nil {
+		return false, &os.PathError{Op: "statx", Path: string(name), Err: err}
+	}
+	fillStat(e, &stx, true)
+	return true, nil
+}
+
+// stat fills e, a regular file, by a statx of its name where the kernel wrote
+// it, its NUL after it. The call is made here by package syscall, whose
+// functions take their arguments in registers where unix's do not, which a
+// stat on every file feels. What it does not answer is statx's to settle.
+func (ls Listing) stat(i int, e *Entry) error {
+	var stx unix.Statx_t
+	r := ls.recs[i]
+	name := ls.text[r.off:][:r.size]
+	if !noStatx.Load() {
+		_, _, errno := syscall.Syscall6(unix.SYS_STATX, ls.s.fd, uintptr(unsafe.Pointer(&name[0])),
+			statxFlags, statxMask, uintptr(unsafe.Pointer(&stx)), 0)
+		if errno == 0 {
+			fillStat(e, &stx, false)
+			return nil
+		}
+	}
+	if err := statx(int(ls.s.fd), name, &stx, statxMask); err != nil {
+		return &os.PathError{Op: "statx", Path: filepath.Join(ls.s.dir, e.Name), Err: err}
+	}
+	fillStat(e, &stx, false)
+	return nil
+}
