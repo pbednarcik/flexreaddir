@@ -26,11 +26,10 @@ func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
 	}
 	for {
 		if len(buf)-textSlack-s.used < textRoom {
-			b, err := grown(buf, s.used)
-			if err != nil {
+			if err := s.grow(buf, direntLeast); err != nil {
 				return buf, err
 			}
-			buf, s.text = b, b
+			buf = s.text
 		}
 		// syscall's getdents64, whose call takes its arguments in registers.
 		n, err := syscall.ReadDirent(fd, buf[s.used:len(buf)-textSlack])

@@ -160,7 +160,6 @@ const (
 	textRoom  = 4096    // the least a buffer offers the kernel, more than any record takes
 	textMax   = 1 << 30 // the most a text grows to, well within lentName.off
 	textKept  = 64 << 10
-	recsKept  = textKept / 16
 	pairsKept = 2 * 1024
 )
 
@@ -177,16 +176,14 @@ type lent struct {
 }
 
 // begin readies s for a listing of dir, letting go of what the last one had
-// no use for: a slice past what is always kept, less than a quarter full.
+// no use for: a slice past what is always kept, less than a quarter full. The
+// records go with their text, whose length bounds theirs: long names leave
+// most of them unused in a text that is full.
 func (s *lent) begin(fd uintptr, dir string, names bool) {
 	if cap(s.text) > textKept && s.used < cap(s.text)/4 {
-		s.text = nil
+		s.text, s.recs = nil, nil
 	}
-	n := len(s.recs)
-	if cap(s.recs) > recsKept && n < cap(s.recs)/4 {
-		s.recs = nil
-	}
-	if cap(s.pairs) > pairsKept && n < cap(s.pairs)/8 { // a sort takes two pairs a name
+	if n := len(s.recs); cap(s.pairs) > pairsKept && n < cap(s.pairs)/8 { // a sort takes two pairs a name
 		s.pairs = nil
 	}
 	s.recs, s.used = s.recs[:0], 0

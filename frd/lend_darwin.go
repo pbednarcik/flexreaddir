@@ -18,13 +18,16 @@ func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
 	if s.text != nil {
 		buf = s.text
 	}
+	least := recordHeader
+	if s.names {
+		least = direntryLeast
+	}
 	for {
 		if len(buf)-textSlack-s.used < textRoom {
-			b, err := grown(buf, s.used)
-			if err != nil {
+			if err := s.grow(buf, least); err != nil {
 				return buf, err
 			}
-			buf, s.text = b, b
+			buf = s.text
 		}
 		var done bool
 		var err error

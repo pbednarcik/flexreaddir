@@ -322,21 +322,24 @@ func TestAKindIsTheTypeItCameFrom(t *testing.T) {
 
 // What a listing outgrew is let go once a listing has had no use for it.
 func TestALentListingLetsGoWhatTheNextHasNoUseFor(t *testing.T) {
-	big := func() *lent {
-		return &lent{text: make([]byte, 4*textKept), recs: make([]lentName, 4*recsKept), pairs: make([]sortPair, 8*recsKept), used: 3 * textKept}
+	// Long names: a text in use, and few of its records.
+	s := &lent{
+		text:  make([]byte, 4*textKept),
+		recs:  make([]lentName, pairsKept, textKept),
+		pairs: make([]sortPair, 2*pairsKept),
+		used:  3 * textKept,
 	}
-	s := big()
 	s.begin(0, "", false)
-	if s.text == nil || cap(s.recs) == 0 || cap(s.pairs) == 0 || s.used != 0 || len(s.recs) != 0 {
+	if s.text == nil || cap(s.recs) != textKept || s.pairs == nil || s.used != 0 || len(s.recs) != 0 {
 		t.Errorf("after a large listing: %d bytes, %d records, %d pairs; want them kept", len(s.text), cap(s.recs), cap(s.pairs))
 	}
 	s.begin(0, "", false)
 	if s.text != nil || s.recs != nil || s.pairs != nil {
 		t.Errorf("after an empty listing: %d bytes, %d records, %d pairs; want them let go", len(s.text), cap(s.recs), cap(s.pairs))
 	}
-	s = &lent{text: make([]byte, textKept), recs: make([]lentName, 1, recsKept), pairs: make([]sortPair, pairsKept)}
+	s = &lent{text: make([]byte, textKept), recs: make([]lentName, 1, textKept), pairs: make([]sortPair, pairsKept)}
 	s.begin(0, "", false)
-	if s.text == nil || cap(s.recs) != recsKept || s.pairs == nil {
+	if s.text == nil || cap(s.recs) != textKept || s.pairs == nil {
 		t.Error("what a small listing takes was let go")
 	}
 }
