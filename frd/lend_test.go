@@ -326,7 +326,7 @@ func TestALentListingLetsGoWhatSmallOnesHaveNoUseFor(t *testing.T) {
 	const size = 4 * textKept
 	s := &lent{
 		text:  make([]byte, size),
-		recs:  make([]lentName, 1, textKept),
+		recs:  make([]lentName, 1, 2*recsKept),
 		pairs: make([]sortPair, 2*pairsKept),
 	}
 	held := func(used int) bool {
@@ -355,10 +355,52 @@ func TestALentListingLetsGoWhatSmallOnesHaveNoUseFor(t *testing.T) {
 	if n != 4 {
 		t.Errorf("let go at listing %d of just under a quarter, want the fifth", n+1)
 	}
-	s = &lent{text: make([]byte, textKept), recs: make([]lentName, 1, textKept), pairs: make([]sortPair, pairsKept)}
+	s = &lent{text: make([]byte, textKept), recs: make([]lentName, 1, recsKept), pairs: make([]sortPair, pairsKept)}
 	for range 2 * textKept / textRoom {
 		if !held(0) {
 			t.Fatal("what a small listing takes was let go")
+		}
+	}
+}
+
+// Each of the three is let go for its own size, whatever the other two hold: a
+// Lister that never sorts has no pairs, one that lists within its own buffer
+// has no text, and short names on Windows take less text than records.
+func TestWhatALargeListingMadeIsLetGoWhereItMadeButOne(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		text, recs, pairs int
+		used, names       int // the least that still has use for it
+	}{
+		{"never sorted", 4 * textKept, recsKept, 0, textKept, 1},
+		{"few sorted", 4 * textKept, recsKept, 2 * (sortRun + 1), textKept, 1},
+		{"sorted within the Lister's buffer", 0, recsKept, 4 * pairsKept, 0, pairsKept / 2},
+		{"short names", textKept, 4 * recsKept, 0, 1, recsKept},
+	} {
+		s := &lent{text: make([]byte, c.text), recs: make([]lentName, 0, c.recs), pairs: make([]sortPair, c.pairs)}
+		kept := func(used, names int) bool {
+			s.used, s.recs = used, s.recs[:names]
+			s.begin(0, "", false)
+			return s.recs != nil
+		}
+		// As many as read all it holds, each counted as the least it offered the kernel.
+		most := max(c.text, 8*c.recs, 16*c.pairs) / textRoom
+		for round := range 2 {
+			for i := range most - 1 {
+				if !kept(1, 5) {
+					t.Fatalf("%s, round %d: let go after %d listings of five names, want %d", c.name, round, i+1, most)
+				}
+			}
+			if !kept(c.used, c.names) {
+				t.Fatalf("%s, round %d: let go after a listing that had use for it", c.name, round)
+			}
+		}
+		for range most - 1 {
+			kept(1, 5)
+		}
+		if kept(1, 5) || s.text != nil || s.pairs != nil {
+			t.Errorf("%s: %d of text, %d records and %d pairs held after %d listings of five names",
+				c.name, cap(s.text), cap(s.recs), cap(s.pairs), most)
 		}
 	}
 }

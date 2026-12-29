@@ -70,8 +70,7 @@ func (s *lent) typeOf(name []byte, e *Entry) (bool, error) {
 
 // stat fills e, the regular file of r, by a statx of its name where the kernel
 // wrote it, its NUL after it. The call is made here by package syscall, whose
-// functions take their arguments in registers where unix's do not, which a
-// stat on every file feels. What it does not answer is statx's to settle.
+// functions take their arguments in registers where unix's do not. What it does not answer is statx's to settle.
 func (s *lent) stat(text []byte, r lentName, e *Entry) error {
 	name := text[r.off:][:r.size]
 	if !noStatx.Load() {
@@ -91,8 +90,8 @@ func (s *lent) stat(text []byte, r lentName, e *Entry) error {
 }
 
 // handle is the directory a lent listing is of, and what the kernel writes its
-// files' stats to: one for all, as clearing 256 bytes for each takes time a
-// walk feels.
+// files' stats to: one buffer for every Stat, so that none clears its own and
+// no two may run at once.
 type handle struct {
 	fd  uintptr
 	stx unix.Statx_t
