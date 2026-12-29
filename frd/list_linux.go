@@ -36,13 +36,7 @@ func readAll(dst []Entry, h uintptr, buf []byte, names, rewind bool) ([]Entry, e
 		if err != nil {
 			return false, &os.PathError{Op: "statx", Path: string(name), Err: err}
 		}
-		e.Type = statMode(uint32(stx.Mode))
-		if !names && e.Type.IsRegular() {
-			e.Size = int64(stx.Size)
-			e.ModTimeNanos = stx.Mtime.Sec*1e9 + int64(stx.Mtime.Nsec)
-			e.ChangeTimeNanos = stx.Ctime.Sec*1e9 + int64(stx.Ctime.Nsec)
-			e.FileID = stx.Ino
-		}
+		fillStat(e, &stx, names)
 		return true, nil
 	}
 	for {
@@ -56,6 +50,18 @@ func readAll(dst []Entry, h uintptr, buf []byte, names, rewind bool) ([]Entry, e
 		if dst, err = parseDirents(dst, buf[:n], stat, names); err != nil {
 			return dst, err
 		}
+	}
+}
+
+// fillStat fills e with the type stx gives and, unless names is set, a
+// regular file's stamps.
+func fillStat(e *Entry, stx *unix.Statx_t, names bool) {
+	e.Type = statMode(uint32(stx.Mode))
+	if !names && e.Type.IsRegular() {
+		e.Size = int64(stx.Size)
+		e.ModTimeNanos = stx.Mtime.Sec*1e9 + int64(stx.Mtime.Nsec)
+		e.ChangeTimeNanos = stx.Ctime.Sec*1e9 + int64(stx.Ctime.Nsec)
+		e.FileID = stx.Ino
 	}
 }
 
