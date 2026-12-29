@@ -382,3 +382,22 @@ func TestTheRecordsAreWords(t *testing.T) {
 		t.Errorf("a pair is %d bytes with its record at %d, want 16 and 8", n, at)
 	}
 }
+
+// A record read over a text it was not made for, as a name taken after the
+// Lister's next call is, panics rather than reach past the text.
+func TestALentNameNeverReachesPastItsText(t *testing.T) {
+	text := []byte("name")
+	if got := (lentName{off: 1, size: 3}).in(text); got != "ame" {
+		t.Fatalf("a record that ends with its text gives %q", got)
+	}
+	for _, r := range []lentName{{off: 1, size: 4}, {off: 1 << 30, size: 1}, {off: 5}} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%+v over %d bytes did not panic", r, len(text))
+				}
+			}()
+			_ = r.in(text[:len(text):len(text)])
+		}()
+	}
+}
