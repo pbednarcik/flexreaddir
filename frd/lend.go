@@ -203,8 +203,8 @@ type lent struct {
 // was listed; each counts as the least it offered the kernel. Text, records and
 // pairs are each weighed only where they are past what is kept: a Lister may
 // never sort, or list many names within its own buffer. Records take a third of
-// the text at most, except on Windows, whose text may hold a short name alone,
-// and a sort takes two pairs a name.
+// the text at most, except where a text is packed and may hold a short name
+// alone, and a sort takes two pairs a name.
 func (s *lent) begin(fd uintptr, dir string, namesOnly bool) {
 	text, recs, pairs := cap(s.text) > textKept, cap(s.recs) > recsKept, cap(s.pairs) > pairsKept
 	if text || recs || pairs {
