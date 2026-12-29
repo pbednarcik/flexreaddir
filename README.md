@@ -446,9 +446,9 @@ One directory listed again and again on one handle, on the Linux machine
 | | 20 | 7.09 µs | **6.68 µs** | 6% |
 | | 1,000 | 269 µs | **253 µs** | 6% |
 | | 50,000 | 14.1 ms | **13.3 ms** | 5% |
-| Names, sorted | 20 | 7.68 µs | **7.04 µs** | 8% |
-| | 1,000 | 353 µs | **280 µs** | 22% |
-| | 50,000 | 29.8 ms | **17.1 ms** | 43% |
+| Names, sorted | 20 | 7.77 µs | **7.14 µs** | 8% |
+| | 1,000 | 353 µs | **270 µs** | 23% |
+| | 50,000 | 30.8 ms | **13.8 ms** | 55% |
 | Every file's stamps | 1,000 | 1,374 µs | **1,327 µs** | 3% |
 | No file's stamps | 1,000 | 1,374 µs | **254 µs** | 81% |
 
