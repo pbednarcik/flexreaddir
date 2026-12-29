@@ -23,7 +23,7 @@ jobs:
           go-version: ${{ matrix.go }}
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - name: test the Go decoder tier
+      - name: test the assembly's twins in Go
         run: go test -tags purego -count=1 ./frd
       - name: test without AVX2
         if: runner.arch == 'X64'
@@ -74,3 +74,5 @@ jobs:
       - run: go test -run '^$' -fuzz '^FuzzAppendUTF16$' -fuzztime 30s ./frd
       - run: go test -run '^$' -fuzz '^FuzzSortByName$' -fuzztime 30s ./frd
       - run: go test -run '^$' -fuzz '^FuzzLentSort$' -fuzztime 30s ./frd
+      - run: go test -run '^$' -fuzz '^FuzzPairSort$' -fuzztime 30s ./frd
+      - run: go test -run '^$' -fuzz '^FuzzMerge$' -fuzztime 30s ./frd

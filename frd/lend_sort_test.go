@@ -33,6 +33,10 @@ func TestLentNamesSortAsBytesDo(t *testing.T) {
 		checkLentSort(t, &s, random(n, bytesOf("ab", 20)))       // many alike in a word, many equal
 		checkLentSort(t, &s, random(n, bytesOf("a\x00\xff", 9))) // zeros, which a key is padded with
 		checkLentSort(t, &s, random(n, func(int) string { return "same" }))
+		// One key for many, of names that end within it and longer ones.
+		checkLentSort(t, &s, random(n, func(int) string {
+			return "ab"[r.IntN(2):][:1] + strings.Repeat("\x00", r.IntN(12)) + "z"[r.IntN(2):]
+		}))
 	}
 	for _, n := range []int{30, 1000, 2000, 5000} {
 		names := random(n, func(i int) string { return fmt.Sprintf("a/shared/start/%d", i%(n/2)) })

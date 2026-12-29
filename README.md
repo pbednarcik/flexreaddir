@@ -688,10 +688,11 @@ package, not only by one that sets `Names`.
 The buffers the kernel fills, macOS attribute and `getdirentries64` records,
 Linux `getdents64` records and Windows `FILE_ID_EXTD_DIR_INFO` and `FILE_FULL_DIR_INFO` records, are walked in plain,
 bounds-checked Go on every platform and fuzzed in CI: a buffer that does not
-hold what it claims is `ErrMalformed`, never a panic. The assembly is two small pieces: the
-macOS trampoline above, and the amd64 SIMD decoder, which reads at most 30 bytes past a name,
-always inside the buffer the Go walk has bounded, and is tested exhaustively and fuzzed against
-the Go decoder, which `-tags purego` selects. Windows needs no
+hold what it claims is `ErrMalformed`, never a panic. The assembly is three small pieces: the
+macOS trampoline above; the amd64 SIMD decoder, which reads at most 30 bytes past a name,
+always inside the buffer the Go walk has bounded; and, on amd64 and arm64, the merge loops of a
+lent listing's sort. The decoder and the merges are tested and fuzzed against their twins in Go,
+which `-tags purego` selects. Windows needs no
 trampoline: `GetFileInformationByHandleEx` comes from `golang.org/x/sys/windows`.
 
 ## Status
@@ -706,7 +707,7 @@ Every change is tested in CI:
   and in pure Go.
 - **With and without cgo**, and under the race detector.
 - **Fuzzing:** the four record parsers, each against its lent twin, the name
-  decoder and both sorts, on all three platforms.
+  decoder, both sorts and the merges, on all three platforms.
 
 Other systems get a portable fallback that CI vets but does not run.
 
