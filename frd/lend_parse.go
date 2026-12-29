@@ -118,7 +118,7 @@ func (s *lent) addRecords(buf []byte, at, n int, persistent func(fsid uint64) bo
 		if long {
 			return
 		}
-		off := at + r.nameAt
+		off := cap(buf) - cap(r.name) // a slice of buf, whose room ends where buf's does
 		if r.mode.IsRegular() {
 			if !keep {
 				r.fileID = 0

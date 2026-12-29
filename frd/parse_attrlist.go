@@ -125,7 +125,6 @@ func nameBytes(buf []byte, n int) int {
 // record is one entry's attributes as the kernel returned them.
 type record struct {
 	name    []byte
-	nameAt  int // the name's offset in the buffer
 	fsid    uint64
 	mode    fs.FileMode
 	size    int64
@@ -191,7 +190,6 @@ func eachRecord(buf []byte, n int, visit func(record)) (int, error) {
 				return at, ErrMalformed
 			}
 			r.name = rec[nameStart : nameStart+size-1]
-			r.nameAt = at - length + int(nameStart)
 			if rec[nameStart+size-1] != 0 || bytes.IndexByte(r.name, 0) >= 0 {
 				return at, ErrMalformed
 			}
