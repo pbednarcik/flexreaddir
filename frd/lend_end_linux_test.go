@@ -142,6 +142,28 @@ func TestEndMarkedListsAll(t *testing.T) {
 	}
 }
 
+// A directory of a single read, where "." and ".." fall anywhere among the names
+// and may come last, is listed in full by the mark, whatever its size.
+func TestEndMarkedNamesEveryEntryOfASmallDirectory(t *testing.T) {
+	for n := range 70 {
+		dir := filesOf(t, n)
+		var lists [2][]Entry
+		for i, marked := range []bool{false, true} {
+			fd := openRaw(t, dir)
+			l := Lister{Names: true, EndMarked: marked}
+			ls, err := l.Lend(fd, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lists[i] = lentAll(t, ls)
+			mustCloseRaw(t, fd)
+		}
+		if len(lists[1]) != n || !slices.Equal(lists[0], lists[1]) {
+			t.Errorf("%d files: %d names by the mark, %d without", n, len(lists[1]), len(lists[0]))
+		}
+	}
+}
+
 // What EndMarked says of ext4 holds of the one the test runs on: whatever the
 // buffer, no record before a directory's last has the end's offset.
 func TestExt4MarksTheEndAlone(t *testing.T) {
