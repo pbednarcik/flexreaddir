@@ -44,6 +44,18 @@ type Lister struct {
 	// so list a shared handle from one goroutine at a time.
 	Rewind bool
 
+	// EndMarked, when set, says that in every directory listed the offset
+	// math.MaxInt64 is on the last record alone or on none, as on ext4: there
+	// it ends each directory read by its hash index or of a single block. On
+	// Linux a read whose last record has that offset, and that left room for
+	// one more, is then the directory's last, and the call that would answer
+	// nothing is not made; after any other read the next is asked as ever. Set
+	// it only where it is known to hold: on a file system that puts the offset
+	// before the end, one mounted below a directory of ext4 included, the
+	// entries behind it are left out without an error. Elsewhere it changes
+	// nothing.
+	EndMarked bool
+
 	buf  []byte // what the kernel fills, allocated on first use
 	lent lent   // what Lend lends
 }
@@ -91,7 +103,7 @@ func (l *Lister) appendHandle(dst []Entry, fd uintptr, name string) ([]Entry, er
 
 func (l *Lister) read(dst []Entry, fd uintptr) ([]Entry, error) {
 	scribble(l, "")
-	return readAll(dst, fd, l.buffer(), l.Names, l.Rewind)
+	return readAll(dst, fd, l.buffer(), l.Names, l.Rewind, l.EndMarked)
 }
 
 // buffer is the Lister's buffer, made on first use.
@@ -108,6 +120,7 @@ func (l *Lister) lend(fd uintptr, name string) (Listing, error) {
 	name = scribble(l, name)
 	s := &l.lent
 	s.begin(fd, name, l.Names)
+	s.marked = l.EndMarked
 	text, err := s.read(l.buffer(), l.Rewind)
 	if err != nil {
 		err = pathError(err, string(s.dir), l.op())

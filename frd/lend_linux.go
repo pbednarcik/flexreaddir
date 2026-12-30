@@ -1,7 +1,9 @@
 package frd
 
 import (
+	"encoding/binary"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -51,8 +53,26 @@ func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
 			return buf, err
 		}
 		s.used += n
+		if last := len(s.recs) - 1; s.marked && last >= from {
+			rec := buf[int(s.recs[last].off)-direntHeader : s.used]
+			// A read may end with "." or "..", which s.recs leaves out.
+			if int(binary.NativeEndian.Uint16(rec[16:])) == len(rec) && ended(rec, len(buf)-textSlack-s.used) {
+				return buf, nil
+			}
+		}
 	}
 }
+
+// ended is whether rec, the last linux_dirent64 of a read that left room bytes
+// unfilled, says that its directory ends there: it carries the end's offset and
+// one more record would have fitted.
+func ended(rec []byte, room int) bool {
+	return room >= direntMost && binary.NativeEndian.Uint64(rec[8:]) == math.MaxInt64
+}
+
+// direntMost is the most a linux_dirent64 record takes: a name of 255 bytes, its
+// NUL and the padding to eight.
+const direntMost = (direntHeader + unix.NAME_MAX + 1 + 7) &^ 7
 
 // typeOf fills in e the type of name, NUL after it, following no link.
 func (s *lent) typeOf(name []byte, e *Entry) (bool, error) {

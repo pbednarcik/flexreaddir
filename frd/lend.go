@@ -203,8 +203,9 @@ type lent struct {
 	idle  int        // the bytes read since the last listing that needed what is kept
 
 	handle
-	dir   []byte // the directory's name, a copy
-	names bool
+	dir    []byte // the directory's name, a copy
+	names  bool
+	marked bool // Lister.EndMarked
 }
 
 // begin readies s for a listing of dir. Past what is always kept it lets go of

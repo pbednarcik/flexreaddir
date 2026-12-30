@@ -248,8 +248,9 @@ listing stops there; 27.2 describes it.
 
 ```go
 type Lister struct {
-	Names  bool // list names and types only
-	Rewind bool // list each directory from its first entry
+	Names     bool // list names and types only
+	Rewind    bool // list each directory from its first entry
+	EndMarked bool // Linux: the last record of a directory says so, as on ext4
 	/* the buffer the kernel fills */
 }
 
@@ -324,6 +325,14 @@ var l frd.Lister
 l.Rewind = true
 entries, err := l.AppendHandle(nil, fd, dir) // all of dir, wherever fd stood
 ```
+
+Set `EndMarked` on Linux for directories of ext4 alone: it gives the last
+record of a directory, read by its hash index or of a single block, the offset
+`math.MaxInt64`, and no other record that one, so the last `getdents64`, which
+answers nothing, is not made. A read that ends otherwise is followed by the
+next as ever. A file system that gives a record that offset with others behind
+it loses them without an error, and so does one mounted below a directory of
+ext4 that you list on, so set it only where you know.
 
 `AppendHandle` is for a walker that opens directories itself. It lists a raw
 Windows handle or Unix descriptor, the value `os.File.Fd` returns, without

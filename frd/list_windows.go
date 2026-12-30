@@ -40,7 +40,7 @@ func layoutOf(class uint32) layout {
 }
 
 // readAll appends an Entry for each name in the directory at h to dst.
-func readAll(dst []Entry, h uintptr, buf []byte, names, rewind bool) ([]Entry, error) {
+func readAll(dst []Entry, h uintptr, buf []byte, names, rewind, _ bool) ([]Entry, error) {
 	err := eachBuffer(h, buf, names, rewind, func(l layout) (err error) {
 		dst, err = parseFullInfo(dst, buf, l, names)
 		return err

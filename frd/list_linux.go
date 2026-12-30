@@ -3,6 +3,7 @@
 package frd
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"runtime"
@@ -18,7 +19,7 @@ const listOp = "getdents64"
 // namesListOp is the call a Names listing's errors name: the same one.
 const namesListOp = listOp
 
-func readAll(dst []Entry, h uintptr, buf []byte, names, rewind bool) ([]Entry, error) {
+func readAll(dst []Entry, h uintptr, buf []byte, names, rewind, marked bool) ([]Entry, error) {
 	fd := int(h)
 	if err := toStart(fd, rewind); err != nil {
 		return dst, err
@@ -50,6 +51,20 @@ func readAll(dst []Entry, h uintptr, buf []byte, names, rewind bool) ([]Entry, e
 		if dst, err = parseDirents(dst, buf[:n], stat, names); err != nil {
 			return dst, err
 		}
+		if marked && ended(lastDirent(buf[:n]), len(buf)-n) {
+			return dst, nil
+		}
+	}
+}
+
+// lastDirent is the last record of buf, whole records as parseDirents took them.
+func lastDirent(buf []byte) []byte {
+	for {
+		next := int(binary.NativeEndian.Uint16(buf[16:]))
+		if next >= len(buf) {
+			return buf
+		}
+		buf = buf[next:]
 	}
 }
 

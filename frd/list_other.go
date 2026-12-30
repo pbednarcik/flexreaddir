@@ -54,6 +54,9 @@ type Lister struct {
 	// Rewind, when set, lists every directory from its first entry rather
 	// than from dir's position, so a dir listed before lists again in full.
 	Rewind bool
+
+	// EndMarked speaks of what Linux writes and changes nothing here.
+	EndMarked bool
 }
 
 func (l *Lister) appendDir(dst []Entry, dir *os.File) ([]Entry, error) {

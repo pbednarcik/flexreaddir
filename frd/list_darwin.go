@@ -36,7 +36,7 @@ const listOp = bulkOp
 // namesListOp is the call a Names listing's errors name here.
 const namesListOp = namesOp
 
-func readAll(dst []Entry, h uintptr, buf []byte, names, rewind bool) ([]Entry, error) {
+func readAll(dst []Entry, h uintptr, buf []byte, names, rewind, _ bool) ([]Entry, error) {
 	fd := int(h)
 	if err := toStart(fd, rewind); err != nil {
 		return dst, err
