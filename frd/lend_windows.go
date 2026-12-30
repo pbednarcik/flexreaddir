@@ -5,7 +5,7 @@ import "syscall"
 // read lists the directory through buf, call by call, onto the end of one
 // block of decoded names and stamps, which it returns with textSlack bytes
 // past them: the text of s's entries.
-func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
+func (s *lent) read(buf []byte, rewind, _ bool) ([]byte, error) {
 	if s.text == nil {
 		s.text = make([]byte, 0, textRoom)
 	}

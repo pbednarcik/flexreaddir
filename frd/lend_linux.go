@@ -16,7 +16,7 @@ const direntLeast = (direntHeader + 2 + 7) &^ 7
 
 // read reads the directory to its end into one buffer, buf until its records
 // outgrow it, and returns that buffer, the text of s's entries.
-func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
+func (s *lent) read(buf []byte, rewind, marked bool) ([]byte, error) {
 	fd := int(s.fd)
 	if err := toStart(fd, rewind); err != nil {
 		return buf, err
@@ -51,7 +51,7 @@ func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
 			return buf, err
 		}
 		s.used += n
-		if s.marked && s.ended(buf) {
+		if marked && s.ended(buf) {
 			return buf, nil
 		}
 	}

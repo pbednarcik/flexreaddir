@@ -122,8 +122,7 @@ func (l *Lister) lend(fd uintptr, name string) (Listing, error) {
 	name = scribble(l, name)
 	s := &l.lent
 	s.begin(fd, name, l.Names)
-	s.marked = l.EndMarked
-	text, err := s.read(l.buffer(), l.Rewind)
+	text, err := s.read(l.buffer(), l.Rewind, l.EndMarked)
 	if err != nil {
 		err = pathError(err, string(s.dir), l.op())
 	}
