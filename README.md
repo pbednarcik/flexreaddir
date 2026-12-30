@@ -137,7 +137,7 @@ where the three macOS names show under its darwin platform selector.
 |---|---|
 | [`ReadDir`](#readdir) | Lists a directory by name, sorted as `os.ReadDir` sorts. |
 | [`AppendDir`](#appenddir) | Lists an open directory, appending to a slice you reuse. |
-| [`Lister`](#lister) | Owns the listing buffer, for walkers; also lists raw handles, names and types only with `Names` set, and from a handle's first entry with `Rewind` set. |
+| [`Lister`](#lister) | Owns the listing buffer, for walkers; also lists raw handles, names and types only with `Names` set, from a handle's first entry with `Rewind` set, and with one call less on ext4 with `EndMarked` set. |
 | [`Lister.Lend`](#listerlend) | Lists a raw handle as a `Listing`, valid until the Lister's next call. |
 | [`Listing`, `NameFlags`](#listerlend) | A lent directory: each entry's name, type, flags and, when asked, stamps; sorted in place by name. |
 | [`Volume`](#volume) | Asks what the volume holding a descriptor can do: persistent file ids, case sensitivity, directory hard links. macOS only. |
@@ -250,7 +250,7 @@ listing stops there; 27.2 describes it.
 type Lister struct {
 	Names     bool // list names and types only
 	Rewind    bool // list each directory from its first entry
-	EndMarked bool // Linux: the last record of a directory says so, as on ext4
+	EndMarked bool // Linux: only a directory's last record has the end's offset, as on ext4
 	/* the buffer the kernel fills */
 }
 
@@ -326,13 +326,20 @@ l.Rewind = true
 entries, err := l.AppendHandle(nil, fd, dir) // all of dir, wherever fd stood
 ```
 
-Set `EndMarked` on Linux for directories of ext4 alone: it gives the last
-record of a directory, read by its hash index or of a single block, the offset
-`math.MaxInt64`, and no other record that one, so the last `getdents64`, which
-answers nothing, is not made. A read that ends otherwise is followed by the
-next as ever. A file system that gives a record that offset with others behind
-it loses them without an error, and so does one mounted below a directory of
-ext4 that you list on, so set it only where you know.
+Set `EndMarked` on Linux to spare the `getdents64` that ends every listing by
+answering nothing, on directories of ext4. ext4 gives the last record of a
+directory the offset `math.MaxInt64` and no other record that one, when it reads
+by the hash index or the directory is a single block. A read that ends with it
+ends the listing; any other, one that filled the buffer or that a signal cut
+short included, is followed by the next as ever, so a directory without the
+offset lists in full.
+
+> [!WARNING]
+> `EndMarked` is your word, which the package does not check. On a file system
+> that gives that offset to a record with others behind it, **those are left out
+> and no error says so**. `fstatfs` tells ext4 by its type, `0xEF53`; ask it once
+> for each file system, not for each directory, and remember that another may be
+> mounted below a directory of ext4.
 
 `AppendHandle` is for a walker that opens directories itself. It lists a raw
 Windows handle or Unix descriptor, the value `os.File.Fd` returns, without
