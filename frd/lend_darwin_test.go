@@ -102,3 +102,13 @@ func TestAPackedTextEndsInSlack(t *testing.T) {
 		}
 	}
 }
+
+// Names and stamps past the bound are refused before any memory is made for
+// them, and what was packed before stays.
+func TestAPackedTextPastTheBoundIsRefused(t *testing.T) {
+	const at = textMax - textSlack
+	s := &lent{recs: []lentName{{size: 1, kind: dtDir}}}
+	if end, err := s.pack([]byte("n"), 0, at); end != at || !errors.Is(err, syscall.EOVERFLOW) || s.text != nil {
+		t.Errorf("one byte past the bound ends at %d of %d, %v; want EOVERFLOW at %d", end, len(s.text), err, at)
+	}
+}
