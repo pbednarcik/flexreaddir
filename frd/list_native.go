@@ -90,7 +90,7 @@ func (l *Lister) appendHandle(dst []Entry, fd uintptr, name string) ([]Entry, er
 }
 
 func (l *Lister) read(dst []Entry, fd uintptr) ([]Entry, error) {
-	scribble(l)
+	scribble(l, "")
 	return readAll(dst, fd, l.buffer(), l.Names, l.Rewind)
 }
 
@@ -105,7 +105,7 @@ func (l *Lister) buffer() []byte {
 }
 
 func (l *Lister) lend(fd uintptr, name string) (Listing, error) {
-	scribble(l)
+	name = scribble(l, name)
 	s := &l.lent
 	s.begin(fd, name, l.Names)
 	text, err := s.read(l.buffer(), l.Rewind)

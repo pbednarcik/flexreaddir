@@ -32,6 +32,8 @@ jobs:
           GODEBUG: cpu.avx2=off
       - name: test with the pointer checks
         run: go test -count=1 -gcflags=all=-d=checkptr ./frd
+      - name: test with what was lent written over
+        run: go test -tags frdscribble -count=1 ./frd
       - name: test without cgo
         if: runner.os != 'Windows'
         run: CGO_ENABLED=0 go test -count=1 ./...
