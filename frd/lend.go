@@ -53,8 +53,9 @@ func (l *Lister) Lend(fd uintptr, name string) (Listing, error) {
 // and all it answers are valid until the next call on its Lister, and as the
 // Lister it is for one goroutine at a time, Stat and SortByName included. Len,
 // Name, Type and Flags alone only read it: several goroutines may call them at
-// once, while none calls anything else on the Listing or its Lister. A copy of
-// a Listing is the same Listing. The zero Listing is empty.
+// once, also while one goroutine calls Stat, and while none calls anything else
+// on the Listing or its Lister. A copy of a Listing is the same Listing. The
+// zero Listing is empty.
 type Listing struct {
 	s    *lent
 	text []byte
