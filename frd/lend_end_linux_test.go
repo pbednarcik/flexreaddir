@@ -47,7 +47,7 @@ func TestOnlyTheEndsOffsetWithRoomForOneMoreRecordEndsAListing(t *testing.T) {
 
 // What a Listing leaves out may be the read's last record, or its only ones.
 func TestALentReadEndsAtItsLastRecordKeptOrNot(t *testing.T) {
-	gone := direntAt("gone", math.MaxInt64)
+	gone := direntAt("a-longer-name-gone.go", math.MaxInt64)
 	gone[direntHeader-1] = dtUnknown
 	for _, c := range []struct {
 		what string
@@ -59,6 +59,7 @@ func TestALentReadEndsAtItsLastRecordKeptOrNot(t *testing.T) {
 		{"both dots last", slices.Concat(direntAt("a", 1), direntAt("..", 2), direntAt(".", math.MaxInt64)), true},
 		{"the dots alone", slices.Concat(direntAt(".", 1), direntAt("..", math.MaxInt64)), true},
 		{"a name removed since last", slices.Concat(direntAt("a", 1), gone), true},
+		{"a name removed since alone", gone, true},
 		{"a dot last, not the end", slices.Concat(direntAt("a", 1), direntAt(".", 2)), false},
 		{"the dots alone, not the end", slices.Concat(direntAt(".", 1), direntAt("..", 2)), false},
 	} {
