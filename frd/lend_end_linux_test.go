@@ -2,6 +2,7 @@ package frd
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -78,6 +79,22 @@ func TestALentReadEndsAtItsLastRecordKeptOrNot(t *testing.T) {
 		s.used += len(c.read)
 		if got := s.ended(buf); got != c.want {
 			t.Errorf("%s: %v, want %v", c.what, got, c.want)
+		}
+	}
+}
+
+// A read whose last record is cut short, or has no room for a name, is refused
+// where its records are read, so it never ends a listing.
+func TestALentReadCutShortIsMalformedAndEndsNothing(t *testing.T) {
+	whole := slices.Concat(direntAt("a", 1), direntAt("a-longer-name", math.MaxInt64))
+	dot := slices.Concat(direntAt("a", 1), direntAt(".", math.MaxInt64))
+	for what, read := range map[string][]byte{
+		"a last record cut short":    whole[:len(whole)-8],
+		"a last record with no name": dot[:len(dot)-8],
+	} {
+		var s lent
+		if _, err := s.addDirents(append(slices.Clone(read), make([]byte, direntMost+textSlack)...), 0, len(read)); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: %v, want %v", what, err, ErrMalformed)
 		}
 	}
 }
