@@ -109,7 +109,7 @@ func TestAListingIsReadWhileOneAsksItsEntries(t *testing.T) {
 				}
 				for j := range got.Len() {
 					i := (j*7 + g + round) % got.Len()
-					if got.Name(i) != names[i] || !got.Type(i).IsRegular() || got.Flags(i) != got.Flags(i) {
+					if got.Name(i) != names[i] || !got.Type(i).IsRegular() || got.Flags(i) != 0 {
 						t.Errorf("entry %d read beside a Stat is %q, %v", i, got.Name(i), got.Type(i))
 						return
 					}
