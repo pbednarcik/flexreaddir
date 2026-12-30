@@ -24,8 +24,9 @@
 // package removes is the standard library's allocations per entry.
 //
 // A walker that keeps one [Lister] can take a directory lent, by
-// [Lister.Lend]: small records over the bytes the system wrote, with no Entry
-// made and nothing allocated, valid until the Lister's next call.
+// [Lister.Lend]: small records over memory of the Lister's, with no Entry made
+// and, once it has listed a directory as large, nothing allocated. They and the
+// names in them are valid until the Lister's next call.
 //
 // Elsewhere, AppendDir reads the directory with os.File.ReadDir and stats each
 // regular file.

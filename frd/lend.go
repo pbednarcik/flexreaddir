@@ -10,18 +10,23 @@ import (
 
 // Lend lists the directory open at fd as [Lister.AppendHandle] does, and
 // lends the result instead of making an Entry for each name: a [Listing] is
-// small records over the bytes the system wrote. It copies no name on macOS
-// and Linux, and allocates nothing where the memory the Lister keeps is large
-// enough.
+// small records over memory of the Lister's. On macOS and Linux that is what
+// the system wrote, with no name copied out of it, except for a macOS directory
+// whose records, listed with their stamps, outgrow the Lister's buffer. Lend
+// allocates nothing where the memory the Lister keeps is large enough.
 //
 // The Listing, every name taken from it and every Entry its Stat returns are
-// valid until the next call on the Lister, Lend, AppendDir or AppendHandle,
-// which writes over them; a name kept longer is copied with [strings.Clone].
+// valid until the next call on the Lister, whether Lend, AppendDir or
+// AppendHandle and whether it fails or not. That call writes over them: a name
+// kept past it holds other bytes, and the old Listing answers wrongly or
+// panics. A name kept longer is copied with [strings.Clone] before.
 //
 // The handle's position, [Lister.Rewind] and [Lister.Names] act as in
 // AppendHandle, and so does name, of which the Lister keeps a copy, so it may
 // be one it lent. Errors come with the entries read before them. A directory
-// whose records take more than 1 GiB is refused with syscall.EOVERFLOW.
+// whose names and stamps take more than 1 GiB of the Lister's memory is refused
+// with syscall.EOVERFLOW. On platforms other than macOS, Linux and Windows Lend
+// returns an *os.PathError wrapping [errors.ErrUnsupported].
 //
 // What differs is a file's stamps, its size, times and id, which
 // [Listing.Stat] answers one entry at a time. On macOS and Windows they come
@@ -30,23 +35,24 @@ import (
 // AppendHandle meets as it stats each file, a removed one or a directory that
 // may be read but not searched, Lend does not see and Stat does.
 //
-// So on Linux the handle is in use until the last Stat. One taken from
-// [os.File.Fd] needs that File kept reachable until then, by
-// [runtime.KeepAlive] after the last Stat: its finalizer closes the
+// So on Linux the handle is in use until the last Stat, elsewhere until Lend
+// returns. One taken from [os.File.Fd] needs that File kept reachable until
+// then, by [runtime.KeepAlive] after the last Stat: its finalizer closes the
 // descriptor, and Stat would answer from whatever directory is given the
 // number next.
 //
 // The Lister keeps the memory a large directory took until the smaller ones
-// listed since have together read as much, so a walk that meets large and
-// small ones in turn does not make it again for each.
+// listed since have together read twice as much, so a walk that meets large
+// and small ones in turn does not make it again for each.
 func (l *Lister) Lend(fd uintptr, name string) (Listing, error) {
 	return l.lend(fd, name)
 }
 
 // A Listing is a directory's entries as [Lister.Lend] lends them, by index
 // from 0 to Len()-1, in the order the system gave them until SortByName. It
-// is valid until the next call on its Lister, and as the Lister it is for one
-// goroutine at a time, Stat included. The zero Listing is empty.
+// and all it answers are valid until the next call on its Lister, and as the
+// Lister it is for one goroutine at a time, Stat included. A copy of a Listing
+// is the same Listing. The zero Listing is empty.
 type Listing struct {
 	s    *lent
 	text []byte
@@ -57,14 +63,16 @@ type Listing struct {
 func (ls Listing) Len() int { return len(ls.recs) }
 
 // Name is entry i's name within its directory, lent: it is valid until the
-// next call on the Lister, which may change its bytes. Keep a
-// [strings.Clone] of it, never the string itself.
+// next call on the Lister, which may change its bytes, so it is no map key and
+// no field of what outlives that call. Keep a [strings.Clone] of it, never the
+// string itself.
 func (ls Listing) Name(i int) string { return ls.recs[i].in(ls.text) }
 
 // Type is entry i's type, as [Entry].Type holds it.
 func (ls Listing) Type(i int) fs.FileMode { return kindModes[ls.recs[i].kind&15] }
 
-// Flags is what Lend saw of entry i's name as it read it.
+// Flags is what Lend saw of entry i's name as it read it, whatever its Type and
+// under [Lister.Names] too.
 func (ls Listing) Flags(i int) NameFlags { return ls.recs[i].flags }
 
 // Stat returns entry i as AppendHandle would have listed it, its Name lent.
@@ -96,14 +104,16 @@ func (ls Listing) Stat(i int) (Entry, error) {
 
 // SortByName sorts the Listing in place by name, byte by byte, the order
 // [SortByName] gives, equal names as they came. It allocates nothing once the
-// Lister has sorted a listing as long. The indices of all its copies change.
+// Lister has sorted a listing as long. An index taken before names another
+// entry after, in every copy of the Listing.
 func (ls Listing) SortByName() {
 	if len(ls.recs) > 1 {
 		ls.s.sort(ls.text, ls.recs)
 	}
 }
 
-// NameFlags is what is known of a name without reading it again.
+// NameFlags is what is known of a name without reading it again. Test for one
+// flag with &: a later version may set others beside it.
 type NameFlags uint8
 
 const (
@@ -201,11 +211,11 @@ type lent struct {
 // all it holds once the listings that needed less than a quarter of it have
 // read twice as many bytes, for a buffer grown by doubling makes twice its
 // size, and the memory made again is never more than what was listed; each
-// counts as the least it offered the kernel. Text, records and
-// pairs are each weighed only where they are past what is kept: a Lister may
-// never sort, or list many names within its own buffer. Records take a third of
-// the text at most, except where a text is packed and may hold a short name
-// alone, and a sort takes two pairs a name.
+// counts as the least it offered the kernel. Text, records and pairs are each
+// weighed only where they are past what is kept: a Lister may never sort, or
+// list many names within its own buffer. Records take a third of the text at
+// most, except where a text is packed and may hold a short name alone, and a
+// sort takes two pairs a name.
 func (s *lent) begin(fd uintptr, dir string, namesOnly bool) {
 	text, recs, pairs := cap(s.text) > textKept, cap(s.recs) > recsKept, cap(s.pairs) > pairsKept
 	if text || recs || pairs {

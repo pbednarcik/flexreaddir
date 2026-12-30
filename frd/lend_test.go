@@ -383,8 +383,8 @@ func TestWhatALargeListingMadeIsLetGoWhereItMadeButOne(t *testing.T) {
 			s.begin(0, "", false)
 			return s.recs != nil
 		}
-		// As many as read twice what it holds, as much as growing to it makes, each counted as the least it offered
-		// the kernel.
+		// As many as read twice what it holds, as much as growing to it makes,
+		// each counted as the least it offered the kernel.
 		most := 2 * max(c.text, 8*c.recs, 16*c.pairs) / textRoom
 		for round := range 2 {
 			for i := range most - 1 {

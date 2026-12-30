@@ -27,8 +27,8 @@
   listing on macOS, 5% on Linux and under 13% on Windows; the rest is the
   operating system's time.
 - **Lent, not made, for a walker.** `Lister.Lend` answers a directory as small
-  records over the bytes the system wrote, with no name copied on macOS and
-  Linux and nothing allocated where the last directories were as large.
+  records over the Lister's own memory, with no `Entry` made and, once it has
+  listed one as large, nothing allocated.
 - **A handful of allocations** per listing, whatever its size: 4 or 5 for
   1,000 files, where the standard library makes 2,000 to 5,000.
 - **SIMD on Windows.** Names are decoded from UTF-16 with AVX2 or SSE2, tested
@@ -101,7 +101,7 @@ standard library's listing, not with tree walkers.
 | Memory | 128 GB | 32 GB | 96 GB |
 | System | macOS 27.0.1 | Debian 13, kernel 6.12, a KVM guest on Proxmox VE 9.2 | Windows 11 Pro |
 | Storage | APFS on the internal SSD | ext4 on a virtio disk backed by a ZFS zvol | NTFS on an Intel Optane P5800X, a RAM block cache in front of it |
-| Go | 1.27.3 | 1.27.3 | 1.27.0 |
+| Go | 1.27.3 | 1.27.3; 1.27.5 for the [`Lend`](#listerlend) table | 1.27.0 |
 | Runs | natively | in a VM | natively, pinned to one 8-core CCD |
 
 Linux is not bare metal: a VM adds cost to every system call, so its rows show
@@ -350,7 +350,7 @@ wrapping it in an `os.File`:
 ```go
 func (l *Lister) Lend(fd uintptr, name string) (Listing, error)
 
-type Listing struct { /* records over the Lister's buffer */ }
+type Listing struct { /* records over the Lister's memory */ }
 
 func (ls Listing) Len() int
 func (ls Listing) Name(i int) string
@@ -369,13 +369,17 @@ const (
 
 `Lend` takes what [`AppendHandle`](#lister) takes after `dst`, reads the same
 entries in the same order, but makes no `Entry`: the result is records of eight
-bytes over the bytes the system wrote. `name` may be one the Lister lent, for it
-keeps a copy.
+bytes over memory of the Lister's. On macOS and Linux that is what the system
+wrote, with no name copied out of it, except for a macOS directory whose records,
+listed with their stamps, outgrow the Lister's buffer. `name` may be one the
+Lister lent, for it keeps a copy.
 
 > [!IMPORTANT]
 > A `Listing`, every name taken from it and every `Entry` its `Stat` returns are
-> **valid until the next call on the Lister**, whichever method that is; the
-> call writes over them. Keep a `strings.Clone` of a name, never the name.
+> **valid until the next call on the Lister**, whichever method that is and
+> whether it fails or not. That call writes over them: a name kept past it holds
+> other bytes, and the old `Listing` answers wrongly or panics. Keep a
+> `strings.Clone` of a name, never the name.
 >
 > A `Listing` is **for one goroutine at a time**, as its Lister is, and that
 > holds for the methods that only read: on Linux two `Stat`s at once may give
@@ -403,8 +407,8 @@ What `Stat` costs is the platform's:
   not searched is lent without an error, then each `Stat` in it fails.
 
 > [!WARNING]
-> On Linux the handle given to `Lend` is in use **until the last `Stat`**, not
-> until `Lend` returns. One taken from `os.File.Fd` needs `runtime.KeepAlive`
+> On Linux the handle given to `Lend` is in use **until the last `Stat`**,
+> elsewhere until `Lend` returns. One taken from `os.File.Fd` needs `runtime.KeepAlive`
 > of its `os.File` after that `Stat`: the finalizer closes the descriptor, and
 > `Stat` would answer from whatever directory is given the number next.
 
@@ -436,10 +440,12 @@ for _, dir := range dirs { // each opened by the walker
 
 A directory larger than the Lister's 64 KiB buffer is read into one that doubles
 until it fits, so all its names are valid together. The Lister keeps that memory
-until the smaller directories listed since have together read as much, so a walk
-over large and small ones in turn allocates nothing once it has met a large one,
-unless many small ones follow it. A directory whose records take more than 1 GiB
-is refused with `syscall.EOVERFLOW`.
+until the smaller directories listed since have together read twice as much, so
+a walk over large and small ones in turn allocates nothing once it has met a
+large one, unless many small ones follow it. A directory whose names and stamps
+take more than 1 GiB of it is refused with `syscall.EOVERFLOW`. On other systems
+than macOS, Linux and Windows `Lend` returns an error wrapping
+`errors.ErrUnsupported`, as `AppendHandle` does.
 
 One directory listed again and again on one handle, on the Linux machine
 [above](#machines-and-method) with 8 of its vCPUs, lower is better:
@@ -710,6 +716,8 @@ Every change is tested in CI:
 - **Every decoder path:** the Windows name decoder with AVX2, with SSE2 only,
   and in pure Go.
 - **With and without cgo**, and under the race detector.
+- **What a `Lister` lent** written over at its next call, so that nothing here
+  reads it later.
 - **Fuzzing:** the four record parsers, each against its lent twin, the name
   decoder, both sorts and the merges, on all three platforms.
 

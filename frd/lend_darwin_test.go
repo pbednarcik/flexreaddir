@@ -61,8 +61,9 @@ func TestLendOnOtherVolumesIsAppendHandles(t *testing.T) {
 	}
 }
 
-// What a Lister keeps of a large directory listed with stamps is its files' names, stamps and entries and room to grow
-// by, not the records the system wrote them in; the same names without stamps are held as they came.
+// What a Lister keeps of a large directory listed with stamps is its files'
+// names, stamps and entries and room to grow by, not the records the system
+// wrote them in.
 func TestALargeStampedListingIsHeldPacked(t *testing.T) {
 	dir := t.TempDir()
 	const files = 20000
@@ -86,7 +87,8 @@ func TestALargeStampedListingIsHeldPacked(t *testing.T) {
 	}
 }
 
-// A packed text has room for a word read at its last name, however the names fill it.
+// A packed text has room for a word read at its last name, however the names
+// fill it.
 func TestAPackedTextEndsInSlack(t *testing.T) {
 	buf := []byte(strings.Repeat("n", 64))
 	for fill := textKept - 2*textSlack; fill <= textKept+1; fill++ {

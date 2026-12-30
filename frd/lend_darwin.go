@@ -9,8 +9,9 @@ import (
 // direntryLeast is the least a getdirentries64 record takes, padded to four.
 const direntryLeast = (direntryHeader + 2 + 3) &^ 3
 
-// read reads the directory to its end and returns the text of s's entries: buf where its records fit it, else one that
-// holds more. The names alone lie in it as the kernel wrote them.
+// read reads the directory to its end and returns the text of s's entries: buf
+// where its records fit it, else one that holds more. The names alone lie in it
+// as the kernel wrote them.
 func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
 	if err := toStart(int(s.fd), rewind); err != nil {
 		return buf, err
@@ -34,8 +35,9 @@ func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
 	}
 }
 
-// readRecords is read with stamps. A record is several times what is kept of it, so where they outgrow buf each
-// bufferful is packed into s.text and buf filled again.
+// readRecords is read with stamps. A record is several times what is kept of
+// it, so where they outgrow buf each bufferful is packed into s.text and buf
+// filled again.
 func (s *lent) readRecords(buf []byte) ([]byte, error) {
 	packed, end := 0, 0 // the entries that lie in s.text, and the bytes of it they fill
 	for {
@@ -62,8 +64,8 @@ func (s *lent) readRecords(buf []byte) ([]byte, error) {
 	}
 }
 
-// pack moves the names of s.recs[from:], and the stamps before a file's, out of buf to s.text[at:], and returns where
-// they end.
+// pack moves the names of s.recs[from:], and the stamps before a file's, out of
+// buf to s.text[at:], and returns where they end.
 func (s *lent) pack(buf []byte, from, at int) (int, error) {
 	need := at + textSlack
 	for _, r := range s.recs[from:] {
