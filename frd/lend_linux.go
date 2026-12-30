@@ -40,7 +40,7 @@ func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
 			return buf, err
 		}
 		s.recs = slices.Grow(s.recs, n/direntLeast)
-		from, at := len(s.recs), s.used
+		from := len(s.recs)
 		unknown, err := s.addDirents(buf, s.used, s.used+n)
 		if unknown {
 			if serr := s.settle(from, buf, s.typeOf); serr != nil {
@@ -51,17 +51,18 @@ func (s *lent) read(buf []byte, rewind bool) ([]byte, error) {
 			return buf, err
 		}
 		s.used += n
-		if s.marked && s.ended(buf, from, at) {
+		if s.marked && s.ended(buf) {
 			return buf, nil
 		}
 	}
 }
 
-// ended is ended for the read whose records fill buf[at:s.used], those of
-// s.recs[from:] among them. It looks on from the last of these, for behind it
-// may lie ".", ".." or a name removed since, which s.recs leaves out.
-func (s *lent) ended(buf []byte, from, at int) bool {
-	if last := len(s.recs) - 1; last >= from {
+// ended is ended for the read that buf[:s.used], records from its first byte on,
+// ends with. It looks on from the last entry kept, for behind that may lie ".",
+// ".." or a name removed since.
+func (s *lent) ended(buf []byte) bool {
+	at := 0
+	if last := len(s.recs) - 1; last >= 0 {
 		at = int(s.recs[last].off) - direntHeader
 	}
 	return ended(buf[at:s.used], len(buf)-textSlack-s.used)

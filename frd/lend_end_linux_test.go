@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -20,6 +21,9 @@ func direntAt(name string, off uint64) []byte {
 }
 
 func TestOnlyTheEndsOffsetWithRoomForOneMoreRecordEndsAListing(t *testing.T) {
+	if most := len(dirent(strings.Repeat("a", unix.NAME_MAX), dtRegular)); direntMost != most {
+		t.Errorf("direntMost is %d, want %d", direntMost, most)
+	}
 	for _, c := range []struct {
 		off  uint64
 		room int
@@ -58,22 +62,20 @@ func TestALentReadEndsAtItsLastRecordKeptOrNot(t *testing.T) {
 		{"a dot last, not the end", slices.Concat(direntAt("a", 1), direntAt(".", 2)), false},
 		{"the dots alone, not the end", slices.Concat(direntAt(".", 1), direntAt("..", 2)), false},
 	} {
-		// A read before it, whose record must not be asked.
-		before := direntAt("before", 3)
+		before := direntAt(".", 3) // a read before it
 		buf := append(slices.Concat(before, c.read), make([]byte, direntMost+textSlack)...)
 		s := lent{used: len(before)}
 		if _, err := s.addDirents(buf, 0, s.used); err != nil {
 			t.Fatal(err)
 		}
-		from, at := len(s.recs), s.used
-		if _, err := s.addDirents(buf, at, at+len(c.read)); err != nil {
+		if _, err := s.addDirents(buf, s.used, s.used+len(c.read)); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.settle(from, buf, func([]byte, *Entry) (bool, error) { return false, nil }); err != nil {
+		if err := s.settle(0, buf, func([]byte, *Entry) (bool, error) { return false, nil }); err != nil {
 			t.Fatal(err)
 		}
 		s.used += len(c.read)
-		if got := s.ended(buf, from, at); got != c.want {
+		if got := s.ended(buf); got != c.want {
 			t.Errorf("%s: %v, want %v", c.what, got, c.want)
 		}
 	}
