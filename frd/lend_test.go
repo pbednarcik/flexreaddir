@@ -237,6 +237,27 @@ func TestLentWindowsRecordsAreTheEntries(t *testing.T) {
 	}
 }
 
+// Where a record holds a reparse point's tag it holds another entry's extended
+// attributes' size, which is no tag.
+func TestTheKeptTagIsAReparsePointsAlone(t *testing.T) {
+	for _, l := range []layout{fullDirInfo, idExtdDirInfo} {
+		for _, r := range []struct {
+			finfo
+			tag uint32
+		}{
+			{finfo{name: "a", attrs: 0x20, tag: 77, size: 5, writeTime: 9}, 0},
+			{finfo{name: "a", attrs: attrDirectory, tag: 77}, 0},
+			{finfo{name: "a", attrs: 0x20 | attrReparsePoint, tag: tagSymlink, size: 5, writeTime: 9}, tagSymlink},
+		} {
+			got := appendAttributes([]byte("text"), r.bytes(l, 0), l)[len("text"):]
+			le := binary.LittleEndian
+			if tag := le.Uint32(got[36:]); tag != r.tag || le.Uint32(got[32:]) != r.attrs || int64(le.Uint64(got[24:])) != r.size {
+				t.Errorf("layout %v: %+v is kept with tag %#x, want %#x: % x", l, r.finfo, tag, r.tag, got)
+			}
+		}
+	}
+}
+
 // A name too long for a record of the listing is no system's.
 func TestALentNameTooLongIsMalformed(t *testing.T) {
 	long := strings.Repeat("ü", nameMax/2)
