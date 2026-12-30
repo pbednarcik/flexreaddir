@@ -12,8 +12,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestEnded: only the end's offset with room for one more record ends a listing.
-func TestEnded(t *testing.T) {
+// direntAt is dirent with the offset off.
+func direntAt(name string, off uint64) []byte {
+	rec := dirent(name, dtRegular)
+	binary.NativeEndian.PutUint64(rec[8:], off)
+	return rec
+}
+
+func TestOnlyTheEndsOffsetWithRoomForOneMoreRecordEndsAListing(t *testing.T) {
 	for _, c := range []struct {
 		off  uint64
 		room int
@@ -26,68 +32,116 @@ func TestEnded(t *testing.T) {
 		{math.MaxUint64, 1 << 16, false},
 		{0, 1 << 16, false},
 	} {
-		rec := make([]byte, 24)
-		binary.NativeEndian.PutUint64(rec[8:], c.off)
-		if got := ended(rec, c.room); got != c.want {
-			t.Errorf("ended(offset %#x, room %d) = %v, want %v", c.off, c.room, got, c.want)
+		if got := ended(slices.Concat(direntAt("a", 7), direntAt("longer-name.go", c.off)), c.room); got != c.want {
+			t.Errorf("offset %#x, room %d: %v, want %v", c.off, c.room, got, c.want)
+		}
+	}
+	if ended(slices.Concat(direntAt("a", math.MaxInt64), direntAt("b", 7)), 1<<16) {
+		t.Error("the offset of a record before the last ended the listing")
+	}
+}
+
+// What a Listing leaves out may be the read's last record, or its only ones.
+func TestALentReadEndsAtItsLastRecordKeptOrNot(t *testing.T) {
+	gone := direntAt("gone", math.MaxInt64)
+	gone[direntHeader-1] = dtUnknown
+	for _, c := range []struct {
+		what string
+		read []byte
+		want bool
+	}{
+		{"a file last", slices.Concat(direntAt(".", 1), direntAt("..", 2), direntAt("a", math.MaxInt64)), true},
+		{"a dot last", slices.Concat(direntAt("..", 1), direntAt("a", 2), direntAt(".", math.MaxInt64)), true},
+		{"both dots last", slices.Concat(direntAt("a", 1), direntAt("..", 2), direntAt(".", math.MaxInt64)), true},
+		{"the dots alone", slices.Concat(direntAt(".", 1), direntAt("..", math.MaxInt64)), true},
+		{"a name removed since last", slices.Concat(direntAt("a", 1), gone), true},
+		{"a dot last, not the end", slices.Concat(direntAt("a", 1), direntAt(".", 2)), false},
+		{"the dots alone, not the end", slices.Concat(direntAt(".", 1), direntAt("..", 2)), false},
+	} {
+		// A read before it, whose record must not be asked.
+		before := direntAt("before", 3)
+		buf := append(slices.Concat(before, c.read), make([]byte, direntMost+textSlack)...)
+		s := lent{used: len(before)}
+		if _, err := s.addDirents(buf, 0, s.used); err != nil {
+			t.Fatal(err)
+		}
+		from, at := len(s.recs), s.used
+		if _, err := s.addDirents(buf, at, at+len(c.read)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.settle(from, buf, func([]byte, *Entry) (bool, error) { return false, nil }); err != nil {
+			t.Fatal(err)
+		}
+		s.used += len(c.read)
+		if got := s.ended(buf, from, at); got != c.want {
+			t.Errorf("%s: %v, want %v", c.what, got, c.want)
 		}
 	}
 }
 
-// TestEndMarkedListsAll: with EndMarked a listing holds what it holds without,
-// from an empty directory to one of many reads, and leaves the descriptor where
-// the next read finds nothing.
+// filesOf makes a directory of n files.
+func filesOf(t *testing.T, n int) string {
+	t.Helper()
+	dir := t.TempDir()
+	for i := range n {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("a-name-of-some-length-%05d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// With EndMarked a listing holds what it holds without, from an empty directory
+// to one of many reads, and leaves the descriptor at its end; under Rewind the
+// next holds it all again.
 func TestEndMarkedListsAll(t *testing.T) {
 	for _, n := range []int{0, 1, 3, 700, 5000} {
-		dir := t.TempDir()
-		for i := range n {
-			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("a-name-of-some-length-%05d", i)), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		for _, way := range []string{"Lend", "AppendHandle"} {
-			var lists [2][]string
-			for i, marked := range []bool{false, true} {
-				fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		dir := filesOf(t, n)
+		list := func(l *Lister, fd uintptr, lend bool) (names []string) {
+			if lend {
+				ls, err := l.Lend(fd, dir)
 				if err != nil {
 					t.Fatal(err)
 				}
+				for i := range ls.Len() {
+					names = append(names, string([]byte(ls.Name(i))))
+				}
+				return names
+			}
+			es, err := l.AppendHandle(nil, fd, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range es {
+				names = append(names, e.Name)
+			}
+			return names
+		}
+		for _, lend := range []bool{true, false} {
+			var lists [2][]string
+			for i, marked := range []bool{false, true} {
+				fd := openRaw(t, dir)
 				l := &Lister{Names: true, EndMarked: marked}
-				if way == "Lend" {
-					ls, err := l.Lend(uintptr(fd), dir)
-					if err != nil {
-						t.Fatal(err)
-					}
-					for e := range ls.Len() {
-						lists[i] = append(lists[i], string([]byte(ls.Name(e))))
-					}
-				} else {
-					es, err := l.AppendHandle(nil, uintptr(fd), dir)
-					if err != nil {
-						t.Fatal(err)
-					}
-					for _, e := range es {
-						lists[i] = append(lists[i], e.Name)
-					}
+				lists[i] = list(l, fd, lend)
+				if left, err := unix.Getdents(int(fd), make([]byte, 4096)); left != 0 || err != nil {
+					t.Errorf("%d files, lent %v, EndMarked %v: %d bytes left, %v", n, lend, marked, left, err)
 				}
-				if left, err := unix.Getdents(fd, make([]byte, 4096)); left != 0 || err != nil {
-					t.Errorf("%s, %d files, EndMarked %v: %d bytes left, %v", way, n, marked, left, err)
+				l.Rewind = true
+				if again := list(l, fd, lend); !slices.Equal(again, lists[i]) {
+					t.Errorf("%d files, lent %v, EndMarked %v: rewound %d are listed, before %d", n, lend, marked, len(again), len(lists[i]))
 				}
-				if err := unix.Close(fd); err != nil {
-					t.Fatal(err)
-				}
+				mustCloseRaw(t, fd)
 			}
 			if len(lists[0]) != n || !slices.Equal(lists[0], lists[1]) {
-				t.Errorf("%s: %d files, %d listed without EndMarked and %d with it", way, n, len(lists[0]), len(lists[1]))
+				t.Errorf("%d files, lent %v: %d listed without EndMarked and %d with it", n, lend, len(lists[0]), len(lists[1]))
 			}
 		}
 	}
 }
 
-// TestExt4MarksTheEnd: what EndMarked says of ext4 holds of the one the test runs
-// on: whatever the buffer, a listing's last record has the end's offset and no
-// record before it does.
-func TestExt4MarksTheEnd(t *testing.T) {
+// What EndMarked says of ext4 holds of the one the test runs on: whatever the
+// buffer, no record before a directory's last has the end's offset.
+func TestExt4MarksTheEndAlone(t *testing.T) {
 	var st unix.Statfs_t
 	if err := unix.Statfs(t.TempDir(), &st); err != nil {
 		t.Fatal(err)
@@ -95,13 +149,9 @@ func TestExt4MarksTheEnd(t *testing.T) {
 	if uint32(st.Type) != unix.EXT4_SUPER_MAGIC {
 		t.Skipf("the temporary directory is on a file system of type %#x", st.Type)
 	}
+	marked := 0
 	for _, n := range []int{0, 1, 3, 700, 5000} {
-		dir := t.TempDir()
-		for i := range n {
-			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("a-name-of-some-length-%05d", i)), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
+		dir := filesOf(t, n)
 		for _, size := range []int{direntMost, 4096, 1 << 16} {
 			fd := openRaw(t, dir)
 			var offsets []uint64
@@ -117,12 +167,20 @@ func TestExt4MarksTheEnd(t *testing.T) {
 					offsets = append(offsets, binary.NativeEndian.Uint64(buf[at+8:]))
 				}
 			}
-			if err := closeRaw(fd); err != nil {
-				t.Fatal(err)
+			mustCloseRaw(t, fd)
+			switch slices.Index(offsets, math.MaxInt64) {
+			case n + 1:
+				marked++
+			case -1:
+			default:
+				t.Errorf("%d files, %d bytes a read: a record before the last of %d has the end's offset", n, size, len(offsets))
 			}
-			if at := slices.Index(offsets, math.MaxInt64); len(offsets) != n+2 || at != n+1 {
-				t.Errorf("%d files, %d bytes a read: the end's offset is first on record %d of %d, want the last of %d", n, size, at, len(offsets), n+2)
+			if len(offsets) != n+2 {
+				t.Errorf("%d files, %d bytes a read: %d records, want %d", n, size, len(offsets), n+2)
 			}
 		}
+	}
+	if marked == 0 {
+		t.Skip("this one marks no directory's end: it has no hash index, or the process is of 32 bits")
 	}
 }

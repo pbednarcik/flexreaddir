@@ -5,6 +5,7 @@ package frd
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"os"
 	"runtime"
 	"sync/atomic"
@@ -51,20 +52,29 @@ func readAll(dst []Entry, h uintptr, buf []byte, names, rewind, marked bool) ([]
 		if dst, err = parseDirents(dst, buf[:n], stat, names); err != nil {
 			return dst, err
 		}
-		if marked && ended(lastDirent(buf[:n]), len(buf)-n) {
+		if marked && ended(buf[:n], len(buf)-n) {
 			return dst, nil
 		}
 	}
 }
 
-// lastDirent is the last record of buf, whole records as parseDirents took them.
-func lastDirent(buf []byte) []byte {
+// direntMost is the most a linux_dirent64 record takes: a name of 255 bytes, its
+// NUL and the padding to eight.
+const direntMost = (direntHeader + unix.NAME_MAX + 1 + 7) &^ 7
+
+// ended is whether the last of recs, whole records a parser took, with which a
+// read ended that left room bytes unfilled, says that its directory ends there:
+// it carries the end's offset, and one more record would have fitted.
+func ended(recs []byte, room int) bool {
+	if room < direntMost {
+		return false
+	}
 	for {
-		next := int(binary.NativeEndian.Uint16(buf[16:]))
-		if next >= len(buf) {
-			return buf
+		next := int(binary.NativeEndian.Uint16(recs[16:]))
+		if next >= len(recs) {
+			return binary.NativeEndian.Uint64(recs[8:]) == math.MaxInt64
 		}
-		buf = buf[next:]
+		recs = recs[next:]
 	}
 }
 
