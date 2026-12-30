@@ -57,6 +57,9 @@ type Lister struct {
 
 	// EndMarked speaks of what Linux writes and changes nothing here.
 	EndMarked bool
+
+	// Attributes speaks of what Windows lists and changes nothing here.
+	Attributes bool
 }
 
 func (l *Lister) appendDir(dst []Entry, dir *os.File) ([]Entry, error) {

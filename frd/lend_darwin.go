@@ -9,11 +9,12 @@ import (
 // direntryLeast is the least a getdirentries64 record takes, padded to four.
 const direntryLeast = (direntryHeader + 2 + 3) &^ 3
 
-// read reads the directory to its end and returns the text of s's entries: buf
+// read reads the directory to its end and returns the text of s's entries: l's buffer
 // where its records fit it, else one that holds more. The names alone lie in it
 // as the kernel wrote them.
-func (s *lent) read(buf []byte, rewind, _ bool) ([]byte, error) {
-	if err := toStart(int(s.fd), rewind); err != nil {
+func (s *lent) read(l *Lister) ([]byte, error) {
+	buf := l.buffer()
+	if err := toStart(int(s.fd), l.Rewind); err != nil {
 		return buf, err
 	}
 	if !s.names {

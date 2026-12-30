@@ -110,8 +110,10 @@ func FuzzFullInfo(f *testing.F) {
 			if (err == nil) != (wantErr == nil) || !slices.Equal(got, want) {
 				t.Fatalf("names=%v: got %+v, %v; the reference gives %+v, %v", names, got, err, want, wantErr)
 			}
-			if lent, lentErr := lendFullInfo(buf, l, names); !longNames(got) && (!slices.Equal(lent, got) || !sameWhy(lentErr, err)) {
-				t.Fatalf("names=%v: lent %+v, %v; the entries are %+v, %v", names, lent, lentErr, got, err)
+			for _, attrs := range []bool{false, true} {
+				if lent, lentErr := lendFullInfo(buf, l, names, attrs); !longNames(got) && (!slices.Equal(lent, got) || !sameWhy(lentErr, err)) {
+					t.Fatalf("names=%v, attributes=%v: lent %+v, %v; the entries are %+v, %v", names, attrs, lent, lentErr, got, err)
+				}
 			}
 		}
 	})

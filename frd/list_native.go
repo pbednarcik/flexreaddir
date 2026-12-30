@@ -58,6 +58,15 @@ type Lister struct {
 	// than on Linux it changes nothing.
 	EndMarked bool
 
+	// Attributes, when set, has Lend keep of every entry, a directory and a
+	// link too, what os.Lstat would tell of it on Windows: its attributes, times
+	// and size and its reparse tag, for Listing.Attributes to answer, with Names
+	// set or not. The directory's records carry them in any case, so it costs
+	// the Lister 40 bytes an entry and no system call. AppendDir and
+	// AppendHandle do not heed it, and elsewhere than on Windows it changes
+	// nothing.
+	Attributes bool
+
 	buf  []byte // what the kernel fills, allocated on first use
 	lent lent   // what Lend lends
 }
@@ -122,7 +131,7 @@ func (l *Lister) lend(fd uintptr, name string) (Listing, error) {
 	name = scribble(l, name)
 	s := &l.lent
 	s.begin(fd, name, l.Names)
-	text, err := s.read(l.buffer(), l.Rewind, l.EndMarked)
+	text, err := s.read(l)
 	if err != nil {
 		err = pathError(err, string(s.dir), l.op())
 	}

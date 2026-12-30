@@ -128,7 +128,7 @@ func BenchmarkLendFullInfo(b *testing.B) {
 	for b.Loop() {
 		s.recs = s.recs[:0]
 		var err error
-		if text, err = s.addFullInfos(text[:0], buf, idExtdDirInfo, false); err != nil {
+		if text, err = s.addFullInfos(text[:0], buf, idExtdDirInfo, false, false); err != nil {
 			b.Fatal(err)
 		}
 	}

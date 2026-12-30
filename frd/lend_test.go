@@ -66,9 +66,9 @@ func lendRecords(buf []byte, n int, persistent func(uint64) bool) ([]Entry, int,
 	return lentEntries(&s, text, true), end, err
 }
 
-func lendFullInfo(buf []byte, l layout, names bool) ([]Entry, error) {
+func lendFullInfo(buf []byte, l layout, names, attrs bool) ([]Entry, error) {
 	var s lent
-	text, err := s.addFullInfos(nil, buf, l, names)
+	text, err := s.addFullInfos(nil, buf, l, names, attrs)
 	return lentEntries(&s, text, !names), err
 }
 
@@ -226,9 +226,11 @@ func TestLentWindowsRecordsAreTheEntries(t *testing.T) {
 			buf := finfosIn(l, rs...)
 			for _, names := range []bool{false, true} {
 				want, wantErr := parseFullInfo(nil, buf, l, names)
-				got, err := lendFullInfo(buf, l, names)
-				if !slices.Equal(got, want) || !sameWhy(err, wantErr) {
-					t.Errorf("%s, names %v: lent %+v, %v; the entries are %+v, %v", name, names, got, err, want, wantErr)
+				for _, attrs := range []bool{false, true} {
+					got, err := lendFullInfo(buf, l, names, attrs)
+					if !slices.Equal(got, want) || !sameWhy(err, wantErr) {
+						t.Errorf("%s, names %v, attributes %v: lent %+v, %v; the entries are %+v, %v", name, names, attrs, got, err, want, wantErr)
+					}
 				}
 			}
 		}
@@ -239,7 +241,7 @@ func TestLentWindowsRecordsAreTheEntries(t *testing.T) {
 func TestALentNameTooLongIsMalformed(t *testing.T) {
 	long := strings.Repeat("ü", nameMax/2)
 	for name, want := range map[string]error{long + "a": nil, long + "aa": ErrMalformed} {
-		if _, err := lendFullInfo(finfos(finfo{name: name}), idExtdDirInfo, true); !errors.Is(err, want) {
+		if _, err := lendFullInfo(finfos(finfo{name: name}), idExtdDirInfo, true, false); !errors.Is(err, want) {
 			t.Errorf("a Windows name of %d bytes: %v, want %v", len(name), err, want)
 		}
 		if _, _, err := lendRecords(records(rec{common: every, name: name, objtype: typeDir}), 1, keepIDs); !errors.Is(err, want) {

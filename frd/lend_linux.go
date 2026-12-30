@@ -14,11 +14,11 @@ import (
 // direntLeast is the least a linux_dirent64 record takes, padded to eight.
 const direntLeast = (direntHeader + 2 + 7) &^ 7
 
-// read reads the directory to its end into one buffer, buf until its records
+// read reads the directory to its end into one buffer, l's until its records
 // outgrow it, and returns that buffer, the text of s's entries.
-func (s *lent) read(buf []byte, rewind, marked bool) ([]byte, error) {
-	fd := int(s.fd)
-	if err := toStart(fd, rewind); err != nil {
+func (s *lent) read(l *Lister) ([]byte, error) {
+	buf, fd := l.buffer(), int(s.fd)
+	if err := toStart(fd, l.Rewind); err != nil {
 		return buf, err
 	}
 	if s.text != nil {
@@ -51,7 +51,7 @@ func (s *lent) read(buf []byte, rewind, marked bool) ([]byte, error) {
 			return buf, err
 		}
 		s.used += n
-		if marked && s.ended(buf) {
+		if l.EndMarked && s.ended(buf) {
 			return buf, nil
 		}
 	}

@@ -133,10 +133,24 @@ func (s *lent) addRecords(buf []byte, at, n int, persistent func(fsid uint64) bo
 	return at + end, err
 }
 
+// appendAttributes appends to text, of the record of layout l that begins buf,
+// the creation, access and write times, the size, the attributes and, of a
+// reparse point, the tag, each as it lies there: attrBytes in all.
+func appendAttributes(text, buf []byte, l layout) []byte {
+	text = append(text, buf[8:32]...)
+	text = append(text, buf[40:48]...)
+	text = append(text, buf[56:60]...)
+	if buf[57]&(attrReparsePoint>>8) == 0 {
+		return append(text, 0, 0, 0, 0) // the extended attributes' size, in FILE_FULL_DIR_INFO
+	}
+	return append(text, buf[l.tag:l.tag+4]...)
+}
+
 // addFullInfos adds an entry for each record of layout l chained in buf, as
 // parseFullInfo does, its name decoded onto the end of text, after its stamps
-// for a regular file unless names is set, and returns text extended.
-func (s *lent) addFullInfos(text, buf []byte, l layout, names bool) ([]byte, error) {
+// for a regular file unless names is set, and its attributes before those where
+// attrs is, and returns text extended.
+func (s *lent) addFullInfos(text, buf []byte, l layout, names, attrs bool) ([]byte, error) {
 	le := binary.LittleEndian
 	for {
 		if len(buf) < l.header {
@@ -149,6 +163,9 @@ func (s *lent) addFullInfos(text, buf []byte, l layout, names bool) ([]byte, err
 		}
 		if u := buf[l.header : l.header+nameLen]; !dotOrDotDot(u) {
 			kind := kindOf(attrMode(le.Uint32(buf[56:]), le.Uint32(buf[l.tag:])))
+			if attrs {
+				text = appendAttributes(text, buf, l)
+			}
 			if kind == dtRegular && !names {
 				var e Entry
 				fullInfoStamp(&e, buf, l)

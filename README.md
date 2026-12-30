@@ -137,9 +137,9 @@ where the three macOS names show under its darwin platform selector.
 |---|---|
 | [`ReadDir`](#readdir) | Lists a directory by name, sorted as `os.ReadDir` sorts. |
 | [`AppendDir`](#appenddir) | Lists an open directory, appending to a slice you reuse. |
-| [`Lister`](#lister) | Owns the listing buffer, for walkers; also lists raw handles, names and types only with `Names` set, from a handle's first entry with `Rewind` set, and with one call less on ext4 with `EndMarked` set. |
+| [`Lister`](#lister) | Owns the listing buffer, for walkers; also lists raw handles, names and types only with `Names` set, from a handle's first entry with `Rewind` set, and with one call less on ext4 with `EndMarked` set. `Attributes` is for `Lend` on Windows. |
 | [`Lister.Lend`](#listerlend) | Lists a raw handle as a `Listing`, valid until the Lister's next call. |
-| [`Listing`, `NameFlags`](#listerlend) | A lent directory: each entry's name, type, flags and, when asked, stamps; sorted in place by name. |
+| [`Listing`, `NameFlags`](#listerlend) | A lent directory: each entry's name, type, flags and, when asked, stamps, on Windows its attributes too; sorted in place by name. |
 | [`Volume`](#volume) | Asks what the volume holding a descriptor can do: persistent file ids, case sensitivity, directory hard links. macOS only. |
 | [`VolumeCaps`](#volume) | The volume's format capabilities, each bit as (set, known). macOS only. |
 | [`DirLinks`](#dirlinks) | A directory's link count. macOS only. |
@@ -248,9 +248,10 @@ listing stops there; 27.2 describes it.
 
 ```go
 type Lister struct {
-	Names     bool // list names and types only
-	Rewind    bool // list each directory from its first entry
-	EndMarked bool // Linux: only a directory's last record has the end's offset, as on ext4
+	Names      bool // list names and types only
+	Rewind     bool // list each directory from its first entry
+	EndMarked  bool // Linux: only a directory's last record has the end's offset, as on ext4
+	Attributes bool // Windows: Lend keeps each entry's attributes, times, size and reparse tag
 	/* the buffer the kernel fills */
 }
 
@@ -375,6 +376,9 @@ func (ls Listing) Flags(i int) NameFlags
 func (ls Listing) Stat(i int) (Entry, error)
 func (ls Listing) SortByName()
 
+// On Windows alone:
+func (ls Listing) Attributes(i int) (data syscall.Win32FileAttributeData, tag uint32, ok bool)
+
 type NameFlags uint8
 
 const (
@@ -409,6 +413,7 @@ Lister lent, for it keeps a copy.
 | `Flags(i)` | What the listing saw of the name as it read it: a byte outside ASCII, a leading dot. |
 | `Stat(i)` | The `Entry` that `AppendHandle` would have listed, its `Name` lent: size, times and file id for a regular file, name and type for anything else and under `Names`. |
 | `SortByName()` | Sorts the listing in place, in the order and with the stability of the function [`SortByName`](#comparename-and-sortbyname). |
+| `Attributes(i)` | Windows alone, and with `Lister.Attributes` set: what the directory's record says of the entry, whatever its type. |
 
 What `Stat` costs is the platform's:
 
@@ -453,6 +458,33 @@ for _, dir := range dirs { // each opened by the walker
 	runtime.KeepAlive(dir) // Stat used its descriptor
 }
 ```
+
+**On Windows** a directory's records hold of every entry, a directory and a link
+too, what `os.Lstat` tells: attributes, creation, access and write time, and size.
+Set `Lister.Attributes` and `Lend` keeps them, under `Names` too, for 40 bytes an
+entry and no system call. `Listing.Attributes` then answers them as the type that
+`Sys` of an `os.FileInfo` has, with the reparse tag, 0 for what is no reparse point.
+`ok` is false where the listing was made without them. Unlike a name, the answer is
+yours to keep.
+
+```go
+l := frd.Lister{Names: true, Attributes: true}
+ls, err := l.Lend(handle, dir)
+if err != nil {
+	return err
+}
+for i := range ls.Len() {
+	if a, _, ok := ls.Attributes(i); ok && a.FileAttributes&syscall.FILE_ATTRIBUTE_HIDDEN != 0 {
+		hidden = append(hidden, strings.Clone(ls.Name(i)))
+	}
+}
+```
+
+A record is the note the file system keeps in the directory. NTFS brings its size
+and times up to date late for a file written by another of its names or still open
+for writing; `os.ReadDir` has the same answer. The method is not there on other
+systems, as `Volume` is on macOS alone, and the field changes nothing there; code
+for every system keeps the call in a file for Windows.
 
 A directory larger than the Lister's 64 KiB buffer is read into one that doubles
 until it fits, so all its names are valid together. The Lister keeps that memory
