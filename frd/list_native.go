@@ -44,7 +44,31 @@ type Lister struct {
 	// so list a shared handle from one goroutine at a time.
 	Rewind bool
 
-	buf []byte // what the kernel fills, allocated on first use
+	// EndMarked, when set, is the caller's word that in every directory listed
+	// only the last record, if any, has the offset math.MaxInt64, as on ext4.
+	// On Linux a read that ends with that offset, room left for one more
+	// record, then ends the listing, which saves the call that would answer
+	// nothing. A read that ends otherwise, one that filled the buffer or that a
+	// signal cut short, is followed by the next as ever, so a directory without
+	// the offset lists in full at no gain.
+	//
+	// Where the word does not hold, what lies behind the offset is left out
+	// and no error says so. It is for the file system each directory is on,
+	// which below a directory of ext4 may be another, mounted there. Elsewhere
+	// than on Linux it changes nothing.
+	EndMarked bool
+
+	// Attributes, when set, has Lend keep of every entry, a directory and a
+	// link too, what os.Lstat would tell of it on Windows: its attributes, times
+	// and size and its reparse tag, for Listing.Attributes to answer, with Names
+	// set or not. The directory's records carry them in any case, so it costs
+	// the Lister 40 bytes an entry and no system call. AppendDir and
+	// AppendHandle do not heed it, and elsewhere than on Windows it changes
+	// nothing.
+	Attributes bool
+
+	buf  []byte // what the kernel fills, allocated on first use
+	lent lent   // what Lend lends
 }
 
 // listers lend the function AppendDir a Lister and its buffer.
@@ -89,12 +113,29 @@ func (l *Lister) appendHandle(dst []Entry, fd uintptr, name string) ([]Entry, er
 }
 
 func (l *Lister) read(dst []Entry, fd uintptr) ([]Entry, error) {
+	scribble(l, "")
+	return readAll(dst, fd, l.buffer(), l.Names, l.Rewind, l.EndMarked)
+}
+
+// buffer is the Lister's buffer, made on first use.
+func (l *Lister) buffer() []byte {
 	if l.buf == nil {
 		// Heap-allocated, so 8-byte aligned: every Windows listing class
 		// requires it (ERROR_NOACCESS otherwise).
 		l.buf = make([]byte, bufferBytes)
 	}
-	return readAll(dst, fd, l.buf, l.Names, l.Rewind)
+	return l.buf
+}
+
+func (l *Lister) lend(fd uintptr, name string) (Listing, error) {
+	name = scribble(l, name)
+	s := &l.lent
+	s.begin(fd, name, l.Names)
+	text, err := s.read(l)
+	if err != nil {
+		err = pathError(err, string(s.dir), l.op())
+	}
+	return Listing{s: s, text: text, recs: s.recs}, err
 }
 
 // pathError names the directory in err under op, the listing call; readAll

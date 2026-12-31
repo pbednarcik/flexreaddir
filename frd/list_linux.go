@@ -3,7 +3,9 @@
 package frd
 
 import (
+	"encoding/binary"
 	"errors"
+	"math"
 	"os"
 	"runtime"
 	"sync/atomic"
@@ -18,7 +20,7 @@ const listOp = "getdents64"
 // namesListOp is the call a Names listing's errors name: the same one.
 const namesListOp = listOp
 
-func readAll(dst []Entry, h uintptr, buf []byte, names, rewind bool) ([]Entry, error) {
+func readAll(dst []Entry, h uintptr, buf []byte, names, rewind, marked bool) ([]Entry, error) {
 	fd := int(h)
 	if err := toStart(fd, rewind); err != nil {
 		return dst, err
@@ -36,13 +38,7 @@ func readAll(dst []Entry, h uintptr, buf []byte, names, rewind bool) ([]Entry, e
 		if err != nil {
 			return false, &os.PathError{Op: "statx", Path: string(name), Err: err}
 		}
-		e.Type = statMode(uint32(stx.Mode))
-		if !names && e.Type.IsRegular() {
-			e.Size = int64(stx.Size)
-			e.ModTimeNanos = stx.Mtime.Sec*1e9 + int64(stx.Mtime.Nsec)
-			e.ChangeTimeNanos = stx.Ctime.Sec*1e9 + int64(stx.Ctime.Nsec)
-			e.FileID = stx.Ino
-		}
+		fillStat(e, &stx, names)
 		return true, nil
 	}
 	for {
@@ -56,6 +52,41 @@ func readAll(dst []Entry, h uintptr, buf []byte, names, rewind bool) ([]Entry, e
 		if dst, err = parseDirents(dst, buf[:n], stat, names); err != nil {
 			return dst, err
 		}
+		if marked && ended(buf[:n], len(buf)-n) {
+			return dst, nil
+		}
+	}
+}
+
+// direntMost is the most a linux_dirent64 record takes: a name of 255 bytes, its
+// NUL and the padding to eight.
+const direntMost = (direntHeader + unix.NAME_MAX + 1 + 7) &^ 7
+
+// ended is whether the last of recs, whole records a parser took, with which a
+// read ended that left room bytes unfilled, says that its directory ends there:
+// it carries the end's offset, and one more record would have fitted.
+func ended(recs []byte, room int) bool {
+	if room < direntMost {
+		return false
+	}
+	for {
+		next := int(binary.NativeEndian.Uint16(recs[16:]))
+		if next >= len(recs) {
+			return binary.NativeEndian.Uint64(recs[8:]) == math.MaxInt64
+		}
+		recs = recs[next:]
+	}
+}
+
+// fillStat fills e with the type stx gives and, unless names is set, a
+// regular file's stamps.
+func fillStat(e *Entry, stx *unix.Statx_t, names bool) {
+	e.Type = statMode(uint32(stx.Mode))
+	if !names && e.Type.IsRegular() {
+		e.Size = int64(stx.Size)
+		e.ModTimeNanos = stx.Mtime.Sec*1e9 + int64(stx.Mtime.Nsec)
+		e.ChangeTimeNanos = stx.Ctime.Sec*1e9 + int64(stx.Ctime.Nsec)
+		e.FileID = stx.Ino
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/pbednarcik/flexreaddir/frd"
@@ -195,6 +196,46 @@ func ExampleLister_AppendHandle() {
 	// Output:
 	// a.md 3
 	// b.md 4
+}
+
+// Lend makes no Entry: its Listing is valid until the Lister's next call, and
+// a name kept longer is cloned. On Linux only the files asked for are stat'ed.
+func ExampleLister_Lend() {
+	root, cleanup := exampleTree()
+	defer cleanup()
+
+	var l frd.Lister
+	var kept []string
+	for _, dir := range []string{root, filepath.Join(root, "notes")} {
+		f, err := os.Open(dir)
+		if err != nil {
+			log.Fatal(err)
+		}
+		ls, err := l.Lend(f.Fd(), f.Name())
+		if err != nil {
+			log.Fatal(err)
+		}
+		ls.SortByName()
+		for i := range ls.Len() {
+			if !ls.Type(i).IsRegular() || ls.Name(i) == "a.md" {
+				continue
+			}
+			e, err := ls.Stat(i)
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println(e.Name, e.Size)
+			kept = append(kept, strings.Clone(e.Name))
+		}
+		if err := f.Close(); err != nil { // after the last Stat, which Linux asks through it
+			log.Fatal(err)
+		}
+	}
+	fmt.Println(kept)
+	// Output:
+	// hello.txt 5
+	// b.md 4
+	// [hello.txt b.md]
 }
 
 // Names lists names and types only: no size, no time, no file id, and on

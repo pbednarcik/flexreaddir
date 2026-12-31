@@ -26,6 +26,9 @@
 - **Profiled down to the kernel.** FlexReadDir's own code is about 4% of a
   listing on macOS, 5% on Linux and under 13% on Windows; the rest is the
   operating system's time.
+- **Lent, not made, for a walker.** `Lister.Lend` answers a directory as small
+  records over the Lister's own memory, with no `Entry` made and, once it has
+  listed one as large, nothing allocated.
 - **A handful of allocations** per listing, whatever its size: 4 or 5 for
   1,000 files, where the standard library makes 2,000 to 5,000.
 - **SIMD on Windows.** Names are decoded from UTF-16 with AVX2 or SSE2, tested
@@ -94,11 +97,11 @@ standard library's listing, not with tree walkers.
 
 | | macOS | Linux | Windows |
 |---|---|---|---|
-| CPU | Apple M5 Max, 18 cores (6 super, 12 performance) | AMD Ryzen 9 5950X, Zen 3, 16 vCPUs | AMD Ryzen 9 9950X, Zen 5, 16 cores, 32 threads |
+| CPU | Apple M5 Max, 18 cores (6 super, 12 performance) | AMD Ryzen 9 5950X, Zen 3, 16 vCPUs; 8 for the [`Lend`](#listerlend) table | AMD Ryzen 9 9950X, Zen 5, 16 cores, 32 threads |
 | Memory | 128 GB | 32 GB | 96 GB |
-| System | macOS 27.0.1 | Debian 13, kernel 6.12, a KVM guest on Proxmox VE 9.2 | Windows 11 Pro |
+| System | macOS 27.0.1 | Debian 13, kernel 6.12, a KVM guest | Windows 11 Pro |
 | Storage | APFS on the internal SSD | ext4 on a virtio disk backed by a ZFS zvol | NTFS on an Intel Optane P5800X, a RAM block cache in front of it |
-| Go | 1.27.3 | 1.27.3 | 1.27.0 |
+| Go | 1.27.3 | 1.27.3; 1.27.5 for the [`Lend`](#listerlend) table | 1.27.0 |
 | Runs | natively | in a VM | natively, pinned to one 8-core CCD |
 
 Linux is not bare metal: a VM adds cost to every system call, so its rows show
@@ -126,7 +129,7 @@ output and a line about the machine would be very welcome.
 
 ## API
 
-Twelve names. Full documentation and runnable examples, including a tree walk,
+Fourteen names. Full documentation and runnable examples, including a tree walk,
 are on [pkg.go.dev](https://pkg.go.dev/github.com/pbednarcik/flexreaddir/frd#pkg-examples),
 where the three macOS names show under its darwin platform selector.
 
@@ -134,7 +137,9 @@ where the three macOS names show under its darwin platform selector.
 |---|---|
 | [`ReadDir`](#readdir) | Lists a directory by name, sorted as `os.ReadDir` sorts. |
 | [`AppendDir`](#appenddir) | Lists an open directory, appending to a slice you reuse. |
-| [`Lister`](#lister) | Owns the listing buffer, for walkers; also lists raw handles, names and types only with `Names` set, and from a handle's first entry with `Rewind` set. |
+| [`Lister`](#lister) | Owns the listing buffer, for walkers; also lists raw handles, names and types only with `Names` set, from a handle's first entry with `Rewind` set, and with one call less on ext4 with `EndMarked` set. `Attributes` is for `Lend` on Windows. |
+| [`Lister.Lend`](#listerlend) | Lists a raw handle as a `Listing`, valid until the Lister's next call. |
+| [`Listing`, `NameFlags`](#listerlend) | A lent directory: each entry's name, type, flags and, when asked, stamps, on Windows its attributes too; sorted in place by name. |
 | [`Volume`](#volume) | Asks what the volume holding a descriptor can do: persistent file ids, case sensitivity, directory hard links. macOS only. |
 | [`VolumeCaps`](#volume) | The volume's format capabilities, each bit as (set, known). macOS only. |
 | [`DirLinks`](#dirlinks) | A directory's link count. macOS only. |
@@ -243,8 +248,10 @@ listing stops there; 27.2 describes it.
 
 ```go
 type Lister struct {
-	Names  bool // list names and types only
-	Rewind bool // list each directory from its first entry
+	Names      bool // list names and types only
+	Rewind     bool // list each directory from its first entry
+	EndMarked  bool // Linux: only a directory's last record has the end's offset, as on ext4
+	Attributes bool // Windows: Lend keeps each entry's attributes, times, size and reparse tag
 	/* the buffer the kernel fills */
 }
 
@@ -320,6 +327,21 @@ l.Rewind = true
 entries, err := l.AppendHandle(nil, fd, dir) // all of dir, wherever fd stood
 ```
 
+Set `EndMarked` on Linux to spare the `getdents64` that ends every listing by
+answering nothing, on directories of ext4. ext4 gives the last record of a
+directory the offset `math.MaxInt64` and no other record that one, when it reads
+by the hash index or the directory is a single block. A read that ends with it
+ends the listing; any other, one that filled the buffer or that a signal cut
+short included, is followed by the next as ever, so a directory without the
+offset lists in full.
+
+> [!WARNING]
+> `EndMarked` is your word, which the package does not check. On a file system
+> that gives that offset to a record with others behind it, **those are left out
+> and no error says so**. `fstatfs` tells ext4 by its type, `0xEF53`; ask it once
+> for each file system, not for each directory, and remember that another may be
+> mounted below a directory of ext4.
+
 `AppendHandle` is for a walker that opens directories itself. It lists a raw
 Windows handle or Unix descriptor, the value `os.File.Fd` returns, without
 wrapping it in an `os.File`:
@@ -339,6 +361,162 @@ wrapping it in an `os.File`:
 > with `debug.SetGCPercent`. A kept `Lister` also allocates less: 3.7 MiB per
 > walk against 19.6 MiB with the function `AppendDir` (3.4 against 8.6 MiB on
 > macOS, where the collector setting changes little).
+
+### `Lister.Lend`
+
+```go
+func (l *Lister) Lend(fd uintptr, name string) (Listing, error)
+
+type Listing struct { /* records over the Lister's memory */ }
+
+func (ls Listing) Len() int
+func (ls Listing) Name(i int) string
+func (ls Listing) Type(i int) fs.FileMode
+func (ls Listing) Flags(i int) NameFlags
+func (ls Listing) Stat(i int) (Entry, error)
+func (ls Listing) SortByName()
+
+// On Windows alone:
+func (ls Listing) Attributes(i int) (data syscall.Win32FileAttributeData, tag uint32, ok bool)
+
+type NameFlags uint8
+
+const (
+	NameNonASCII NameFlags = 1 << iota // the name holds a byte over 0x7F
+	NameDot                            // the name begins with a dot
+)
+```
+
+`Lend` takes what [`AppendHandle`](#lister) takes after `dst`, reads the same
+entries in the same order, but makes no `Entry`: the result is records of eight
+bytes over memory of the Lister's. On macOS and Linux that is what the system
+wrote, with no name copied out of it, except for a macOS directory whose records,
+listed with their stamps, outgrow the Lister's buffer. `name` may be one the
+Lister lent, for it keeps a copy.
+
+> [!IMPORTANT]
+> A `Listing`, every name taken from it and every `Entry` its `Stat` returns are
+> **valid until the next call on the Lister**, whichever method that is and
+> whether it fails or not. That call writes over them: a name kept past it holds
+> other bytes, and the old `Listing` answers wrongly or panics. Keep a
+> `strings.Clone` of a name, never the name.
+>
+> A `Listing` is **for one goroutine at a time**, as its Lister is, and that
+> holds for the methods that only read: on Linux two `Stat`s at once may give
+> one file the size and times of the other.
+
+| Method | What it answers |
+|---|---|
+| `Len` | The number of entries, without `"."` and `".."`; `i` runs from 0 to `Len()-1`. |
+| `Name(i)` | The name, lent. |
+| `Type(i)` | The type bits, as `Entry.Type`. |
+| `Flags(i)` | What the listing saw of the name as it read it: a byte outside ASCII, a leading dot. |
+| `Stat(i)` | The `Entry` that `AppendHandle` would have listed, its `Name` lent: size, times and file id for a regular file, name and type for anything else and under `Names`. |
+| `SortByName()` | Sorts the listing in place, in the order and with the stability of the function [`SortByName`](#comparename-and-sortbyname). |
+| `Attributes(i)` | Windows alone, and with `Lister.Attributes` set: what the directory's record says of the entry, whatever its type. |
+
+What `Stat` costs is the platform's:
+
+- **macOS and Windows** list the stamps with the names, so it is a read of
+  memory and never fails. A caller who wants names alone still sets `Names`,
+  which spares the kernel reading them.
+- **Linux** makes one `statx` for it, so a walker that turns a file away pays
+  nothing for it. What `AppendHandle` meets as it stats each file, `Stat` meets
+  and `Lend` does not: a file removed meanwhile is an error matching
+  `fs.ErrNotExist`, where `AppendHandle` leaves it out; one replaced by
+  something else comes with its new `Type`; and a directory that may be read but
+  not searched is lent without an error, then each `Stat` in it fails.
+
+> [!WARNING]
+> On Linux the handle given to `Lend` is in use **until the last `Stat`**,
+> elsewhere until `Lend` returns. One taken from `os.File.Fd` needs `runtime.KeepAlive`
+> of its `os.File` after that `Stat`: the finalizer closes the descriptor, and
+> `Stat` would answer from whatever directory is given the number next.
+
+```go
+var l frd.Lister
+for _, dir := range dirs { // each opened by the walker
+	ls, err := l.Lend(dir.Fd(), dir.Name())
+	if err != nil {
+		return err
+	}
+	for i := range ls.Len() {
+		if ls.Flags(i)&frd.NameDot != 0 || !ls.Type(i).IsRegular() {
+			continue
+		}
+		e, err := ls.Stat(i)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // removed since the listing
+		}
+		if err != nil {
+			return err
+		}
+		if e.Size > 1<<20 {
+			large = append(large, strings.Clone(e.Name))
+		}
+	}
+	runtime.KeepAlive(dir) // Stat used its descriptor
+}
+```
+
+**On Windows** a directory's records hold of every entry, a directory and a link
+too, what `os.Lstat` tells: attributes, creation, access and write time, and size.
+Set `Lister.Attributes` and `Lend` keeps them, under `Names` too, for 40 bytes an
+entry and no system call. `Listing.Attributes` then answers them as the type that
+`Sys` of an `os.FileInfo` has, with the reparse tag, 0 for what is no reparse point.
+`ok` is false where the listing was made without them. Unlike a name, the answer is
+yours to keep.
+
+```go
+l := frd.Lister{Names: true, Attributes: true}
+ls, err := l.Lend(handle, dir)
+if err != nil {
+	return err
+}
+for i := range ls.Len() {
+	if a, _, ok := ls.Attributes(i); ok && a.FileAttributes&syscall.FILE_ATTRIBUTE_HIDDEN != 0 {
+		hidden = append(hidden, strings.Clone(ls.Name(i)))
+	}
+}
+```
+
+A record is the note the file system keeps in the directory. NTFS brings its size
+and times up to date late for a file written by another of its names or still open
+for writing; `os.ReadDir` has the same answer. The method is not there on other
+systems, as `Volume` is on macOS alone, and the field changes nothing there; code
+for every system keeps the call in a file for Windows.
+
+A directory larger than the Lister's 64 KiB buffer is read into one that doubles
+until it fits, so all its names are valid together. The Lister keeps that memory
+until the smaller directories listed since have together read twice as much, so
+a walk over large and small ones in turn allocates nothing once it has met a
+large one, unless many small ones follow it. A directory whose names and stamps
+take more than 1 GiB of it is refused with `syscall.EOVERFLOW`. On other systems
+than macOS, Linux and Windows `Lend` returns an error wrapping
+`errors.ErrUnsupported`, as `AppendHandle` does.
+
+One directory listed again and again on one handle, on the Linux machine
+[above](#machines-and-method) with 8 of its vCPUs, lower is better:
+
+| | Files | `AppendHandle` | `Lend` | Time saved |
+|---|---:|---:|---:|---:|
+| Names and types | 3 | 3.21 µs | **3.09 µs** | 4% |
+| | 20 | 7.09 µs | **6.68 µs** | 6% |
+| | 1,000 | 269 µs | **253 µs** | 6% |
+| | 50,000 | 14.1 ms | **13.3 ms** | 5% |
+| Names, sorted | 20 | 7.77 µs | **7.14 µs** | 8% |
+| | 1,000 | 353 µs | **270 µs** | 23% |
+| | 50,000 | 30.8 ms | **13.8 ms** | 55% |
+| Every file's stamps | 1,000 | 1,374 µs | **1,327 µs** | 3% |
+| No file's stamps | 1,000 | 1,374 µs | **254 µs** | 81% |
+
+`AppendHandle` makes 1 allocation a listing there and 31 at 50,000 files, `Lend`
+none. The last row is a directory whose files the caller turns away by name:
+`AppendHandle` without `Names` stats them all the same. Most of a listing is
+the kernel's time, which neither changes. On macOS only the sort of a large
+directory showed a difference that stood out from the machine's noise, a third
+less time at 50,000 files; Windows is not measured yet. To reproduce, run
+`-bench BenchmarkLend/`.
 
 ### `Volume`
 
@@ -568,10 +746,11 @@ package, not only by one that sets `Names`.
 The buffers the kernel fills, macOS attribute and `getdirentries64` records,
 Linux `getdents64` records and Windows `FILE_ID_EXTD_DIR_INFO` and `FILE_FULL_DIR_INFO` records, are walked in plain,
 bounds-checked Go on every platform and fuzzed in CI: a buffer that does not
-hold what it claims is `ErrMalformed`, never a panic. The assembly is two small pieces: the
-macOS trampoline above, and the amd64 SIMD decoder, which reads at most 30 bytes past a name,
-always inside the buffer the Go walk has bounded, and is tested exhaustively and fuzzed against
-the Go decoder, which `-tags purego` selects. Windows needs no
+hold what it claims is `ErrMalformed`, never a panic. The assembly is three small pieces: the
+macOS trampoline above; the amd64 SIMD decoder, which reads at most 30 bytes past a name,
+always inside the buffer the Go walk has bounded; and, on amd64 and arm64, the merge loops of a
+lent listing's sort. The decoder and the merges are tested and fuzzed against their twins in Go,
+which `-tags purego` selects. Windows needs no
 trampoline: `GetFileInformationByHandleEx` comes from `golang.org/x/sys/windows`.
 
 ## Status
@@ -585,8 +764,10 @@ Every change is tested in CI:
 - **Every decoder path:** the Windows name decoder with AVX2, with SSE2 only,
   and in pure Go.
 - **With and without cgo**, and under the race detector.
-- **Fuzzing:** the four record parsers, the name decoder and the sort, on all
-  three platforms.
+- **What a `Lister` lent** written over at its next call, so that nothing here
+  reads it later.
+- **Fuzzing:** the four record parsers, each against its lent twin, the name
+  decoder, both sorts and the merges, on all three platforms.
 
 Other systems get a portable fallback that CI vets but does not run.
 

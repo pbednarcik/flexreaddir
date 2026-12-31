@@ -36,7 +36,7 @@ const listOp = bulkOp
 // namesListOp is the call a Names listing's errors name here.
 const namesListOp = namesOp
 
-func readAll(dst []Entry, h uintptr, buf []byte, names, rewind bool) ([]Entry, error) {
+func readAll(dst []Entry, h uintptr, buf []byte, names, rewind, _ bool) ([]Entry, error) {
 	fd := int(h)
 	if err := toStart(fd, rewind); err != nil {
 		return dst, err
@@ -123,23 +123,7 @@ func recordBound(al attrlist) int {
 // so a directory that fits one buffer costs one call. A DT_UNKNOWN record is
 // typed by fstatat of the name, never following a link.
 func readNames(dst []Entry, fd int, buf []byte) ([]Entry, error) {
-	var st unix.Stat_t
-	stat := func(name []byte, e *Entry) (bool, error) {
-		var err error
-		for {
-			if err = unix.Fstatat(fd, string(name), &st, unix.AT_SYMLINK_NOFOLLOW); !errors.Is(err, syscall.EINTR) {
-				break
-			}
-		}
-		if errors.Is(err, syscall.ENOENT) {
-			return false, nil
-		}
-		if err != nil {
-			return false, &os.PathError{Op: "fstatat", Path: string(name), Err: err}
-		}
-		e.Type = statMode(uint32(st.Mode))
-		return true, nil
-	}
+	stat := func(name []byte, e *Entry) (bool, error) { return typeAt(fd, name, e) }
 	var pos int64
 	for {
 		if len(buf) >= extendedBufferSize {
@@ -150,10 +134,7 @@ func readNames(dst []Entry, fd int, buf []byte) ([]Entry, error) {
 			continue
 		}
 		if err != nil {
-			if errors.Is(err, syscall.EINVAL) && notDir(fd) {
-				err = syscall.ENOTDIR // what the bulk call says
-			}
-			return dst, &os.PathError{Op: namesOp, Err: err}
+			return dst, namesError(fd, err)
 		}
 		if n == 0 {
 			return dst, nil
@@ -165,6 +146,34 @@ func readNames(dst []Entry, fd int, buf []byte) ([]Entry, error) {
 			return dst, nil
 		}
 	}
+}
+
+// typeAt fills in e the type of name in the directory fd, following no link,
+// and reports false for a name removed since the read.
+func typeAt(fd int, name []byte, e *Entry) (bool, error) {
+	var st unix.Stat_t
+	var err error
+	for {
+		if err = unix.Fstatat(fd, string(name), &st, unix.AT_SYMLINK_NOFOLLOW); !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if errors.Is(err, syscall.ENOENT) {
+		return false, nil
+	}
+	if err != nil {
+		return false, &os.PathError{Op: "fstatat", Path: string(name), Err: err}
+	}
+	e.Type = statMode(uint32(st.Mode))
+	return true, nil
+}
+
+// namesError is getdirentries64's err on fd as the listing returns it.
+func namesError(fd int, err error) error {
+	if errors.Is(err, syscall.EINVAL) && notDir(fd) {
+		err = syscall.ENOTDIR // what the bulk call says
+	}
+	return &os.PathError{Op: namesOp, Err: err}
 }
 
 // notDir reports whether fd is open on something other than a directory,
