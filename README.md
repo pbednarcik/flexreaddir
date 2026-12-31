@@ -517,8 +517,9 @@ none. The last row is a directory whose files the caller turns away by name:
 `AppendHandle` without `Names` stats them all the same. Most of a listing is
 the kernel's time, which neither changes. On macOS only the sort of a large
 directory showed a difference that stood out from the machine's noise, a third
-less time at 50,000 files; Windows is not measured yet. To reproduce, run
-`-bench BenchmarkLend/`.
+less time at 50,000 files. On Windows no difference stood out from the noise of
+a PC in use; `AppendHandle` makes 1 or 2 allocations a listing there and 74 or
+more at 50,000 files, `Lend` none. To reproduce, run `-bench BenchmarkLend/`.
 
 ### `Volume`
 
