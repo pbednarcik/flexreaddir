@@ -4,6 +4,8 @@ package frd
 // on the stack, and every index, and the mark ^uint16(0), fits a uint16.
 const indexMax = 1024
 
+const _ uint16 = indexMax // fails to build once indexMax outgrows a uint16
+
 // indexBlock is the number of indices sorted by insertion before the first
 // merge.
 const indexBlock = 16
@@ -30,8 +32,9 @@ func headWord(s string) uint64 {
 
 // indexSort sorts s by Name in CompareName's order, stable, in place and
 // without allocating; len(s) must not exceed indexMax. It merge-sorts the
-// entries' indices and then moves each entry once, so it pays on a listing in
-// hash order, where a sort that moves entries moves them many times.
+// entries' indices and then moves the entries into place in one final pass,
+// so it pays on a listing in hash order, where a sort that moves entries moves
+// them many times.
 func indexSort(s []Entry) {
 	n := len(s)
 	var a, b [indexMax]uint16

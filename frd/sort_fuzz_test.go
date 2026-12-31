@@ -13,9 +13,8 @@ func FuzzSortByName(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte("a.go"))
 	// Two listings just past dispatchMin reach the reversal and the index sort.
-	// Seeds stay short: the fuzzer minimises every new input for up to a
-	// minute and runs nothing else meanwhile, and a long seed's offspring took
-	// the whole run.
+	// Seeds stay short: the fuzzer minimises each new input for up to a
+	// minute and fuzzes nothing else meanwhile.
 	desc := make([]string, 70)
 	for i := range desc {
 		desc[i] = fmt.Sprintf("f%02d", len(desc)-1-i)

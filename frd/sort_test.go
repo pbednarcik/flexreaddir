@@ -83,70 +83,74 @@ func TestSortByNameAgreesWithTheStableSort(t *testing.T) {
 		rng.Shuffle(n, func(i, j int) { es[i], es[j] = es[j], es[i] })
 		return es
 	}
-	shapes := map[string]func(n int) []Entry{
-		"random": func(n int) []Entry {
+	// A slice, not a map, so the seeded source draws the same names every run.
+	shapes := []struct {
+		name string
+		gen  func(n int) []Entry
+	}{
+		{"random", func(n int) []Entry {
 			es := make([]Entry, n)
 			for i := range es {
 				es[i] = Entry{Name: word("abcdefgh", 6)}
 			}
 			return es
-		},
-		"few names": func(n int) []Entry {
+		}},
+		{"few names", func(n int) []Entry {
 			es := make([]Entry, n)
 			for i := range es {
 				es[i] = Entry{Name: word("ab", 2)}
 			}
 			return es
-		},
-		"NTFS order": func(n int) []Entry { // case-insensitive, which byte order breaks
+		}},
+		{"NTFS order", func(n int) []Entry { // case-insensitive, which byte order breaks
 			es := make([]Entry, n)
 			for i := range es {
 				es[i] = Entry{Name: word("aAbB_cC.", 8)}
 			}
 			slices.SortStableFunc(es, func(a, b Entry) int { return strings.Compare(strings.ToUpper(a.Name), strings.ToUpper(b.Name)) })
 			return es
-		},
-		"sorted": func(n int) []Entry {
+		}},
+		{"sorted", func(n int) []Entry {
 			es := make([]Entry, n)
 			for i := range es {
 				es[i] = Entry{Name: fmt.Sprintf("f%06d", i)}
 			}
 			return es
-		},
-		"reversed": func(n int) []Entry {
+		}},
+		{"reversed", func(n int) []Entry {
 			es := make([]Entry, n)
 			for i := range es {
 				es[i] = Entry{Name: fmt.Sprintf("f%06d", n-i)}
 			}
 			return es
-		},
-		"two interleaved runs": func(n int) []Entry {
+		}},
+		{"two interleaved runs", func(n int) []Entry {
 			es := make([]Entry, n)
 			for i := range es {
 				es[i] = Entry{Name: fmt.Sprintf("f%06d", (i%(n/2+1))*2+i/(n/2+1))}
 			}
 			return es
-		},
-		"one name":   func(n int) []Entry { return slices.Repeat([]Entry{{Name: "same"}}, n) },
-		"hash order": shuffled,
-		"sorted head": func(n int) []Entry {
+		}},
+		{"one name", func(n int) []Entry { return slices.Repeat([]Entry{{Name: "same"}}, n) }},
+		{"hash order", shuffled},
+		{"sorted head", func(n int) []Entry {
 			es := shuffled(n)
 			slices.SortFunc(es[:min(n, 64)], CompareName)
 			return es
-		},
-		"descending head": func(n int) []Entry {
+		}},
+		{"descending head", func(n int) []Entry {
 			es := shuffled(n)
 			slices.SortFunc(es[:min(n, 64)], func(a, b Entry) int { return CompareName(b, a) })
 			return es
-		},
-		"reversed pairs": func(n int) []Entry {
+		}},
+		{"reversed pairs", func(n int) []Entry {
 			es := make([]Entry, n)
 			for i := range es {
 				es[i] = Entry{Name: fmt.Sprintf("f%06d", (n-1-i)/2)}
 			}
 			return es
-		},
-		"descending, then pairs": func(n int) []Entry { // the sample is strictly descending
+		}},
+		{"descending, then pairs", func(n int) []Entry { // the sample is strictly descending
 			es := make([]Entry, n)
 			for i := range es {
 				k := i
@@ -156,8 +160,8 @@ func TestSortByNameAgreesWithTheStableSort(t *testing.T) {
 				es[i] = Entry{Name: fmt.Sprintf("f%06d", n-k)}
 			}
 			return es
-		},
-		"descending, one pair in the head": func(n int) []Entry { // entries 10 and 11 are equal
+		}},
+		{"descending, one pair in the head", func(n int) []Entry { // entries 10 and 11 are equal
 			es := make([]Entry, n)
 			for i := range es {
 				k := i
@@ -167,8 +171,8 @@ func TestSortByNameAgreesWithTheStableSort(t *testing.T) {
 				es[i] = Entry{Name: fmt.Sprintf("f%06d", n-k)}
 			}
 			return es
-		},
-		"short and high bytes": func(n int) []Entry {
+		}},
+		{"short and high bytes", func(n int) []Entry {
 			es := make([]Entry, n)
 			for i := range es {
 				b := make([]byte, rng.IntN(13))
@@ -178,11 +182,11 @@ func TestSortByNameAgreesWithTheStableSort(t *testing.T) {
 				es[i] = Entry{Name: string(b)}
 			}
 			return es
-		},
+		}},
 	}
-	for shape, gen := range shapes {
+	for _, shape := range shapes {
 		for _, n := range []int{0, 1, 2, 3, 19, 20, 21, 31, 32, 33, 39, 40, 41, 63, 64, 65, 100, 160, 257, 1000, 1023, 1024, 1025, 5000} {
-			es := gen(n)
+			es := shape.gen(n)
 			for i := range es {
 				es[i].Size = int64(i) // tells equal names apart
 			}
@@ -190,24 +194,81 @@ func TestSortByNameAgreesWithTheStableSort(t *testing.T) {
 			slices.SortStableFunc(want, CompareName)
 			SortByName(es)
 			if !slices.Equal(es, want) {
-				t.Fatalf("%s, %d entries: the order differs from slices.SortStableFunc's", shape, n)
+				t.Fatalf("%s, %d entries: the order differs from slices.SortStableFunc's", shape.name, n)
 			}
 		}
 	}
 }
 
-// Ninety entries, so the sort leaves insertion sort behind: slices.SortFunc
-// reorders equal names here, slices.SortStableFunc does not.
+// Three names cycling go to the index sort, and past indexMax to the merge
+// sort: slices.SortFunc reorders equal names at both lengths,
+// slices.SortStableFunc does not.
 func TestSortByNameIsStable(t *testing.T) {
 	names := []string{"c", "a", "b"}
-	es := make([]Entry, 90)
-	for i := range es {
-		es[i] = Entry{Name: names[i%3], Size: int64(i)}
+	for _, n := range []int{90, 5000} {
+		es := make([]Entry, n)
+		for i := range es {
+			es[i] = Entry{Name: names[i%3], Size: int64(i)}
+		}
+		SortByName(es)
+		for i := 1; i < len(es); i++ {
+			if es[i-1].Name == es[i].Name && es[i-1].Size > es[i].Size {
+				t.Fatalf("%d entries: entry %d (size %d) sorted after size %d with the same name", n, i, es[i].Size, es[i-1].Size)
+			}
+		}
 	}
-	SortByName(es)
-	for i := 1; i < len(es); i++ {
-		if es[i-1].Name == es[i].Name && es[i-1].Size > es[i].Size {
-			t.Fatalf("entry %d (size %d) sorted after size %d with the same name", i, es[i].Size, es[i-1].Size)
+}
+
+// The output is the same whichever sort runs, so only this notices a listing
+// that no longer reaches the reversal or the index sort.
+func TestSortPathTakesEachListingToItsSort(t *testing.T) {
+	named := func(n int, name func(i int) string) []Entry {
+		es := make([]Entry, n)
+		for i := range es {
+			es[i] = Entry{Name: name(i)}
+		}
+		return es
+	}
+	reversed := func(n int) []Entry { return named(n, func(i int) string { return fmt.Sprintf("f%06d", n-i) }) }
+	rng := rand.New(rand.NewPCG(7, 8))
+	shuffled := func(n int) []Entry {
+		es := named(n, func(i int) string { return fmt.Sprintf("f%06d", i) })
+		rng.Shuffle(n, func(i, j int) { es[i], es[j] = es[j], es[i] })
+		return es
+	}
+	descendingHead := shuffled(100)
+	slices.SortFunc(descendingHead[:64], func(a, b Entry) int { return CompareName(b, a) })
+	three := []string{"c", "a", "b"}
+	// descents is a sorted listing with k adjacent swaps, each one descent,
+	// all inside the sample.
+	descents := func(k int) []Entry {
+		es := named(100, func(i int) string { return fmt.Sprintf("f%06d", i) })
+		for j := range k {
+			es[4*j], es[4*j+1] = es[4*j+1], es[4*j]
+		}
+		return es
+	}
+	tests := []struct {
+		name    string
+		entries []Entry
+		want    sortKind
+	}{
+		{"empty", nil, mergePath},
+		{"63 reversed", reversed(63), mergePath},
+		{"64 reversed", reversed(64), reversePath},
+		{"1024 reversed", reversed(1024), reversePath},
+		{"1025 reversed", reversed(1025), mergePath},
+		{"1000 shuffled", shuffled(1000), indexPath},
+		{"1000 sorted", named(1000, func(i int) string { return fmt.Sprintf("f%06d", i) }), mergePath},
+		{"7 descents", descents(7), mergePath},
+		{"8 descents", descents(8), indexPath},
+		{"a descending head, then shuffled", descendingHead, indexPath},
+		{"three names cycling", named(90, func(i int) string { return three[i%3] }), indexPath},
+	}
+	kinds := [...]string{mergePath: "mergePath", reversePath: "reversePath", indexPath: "indexPath"}
+	for _, tt := range tests {
+		if got := sortPath(tt.entries); got != tt.want {
+			t.Errorf("%s: sortPath = %s, want %s", tt.name, kinds[got], kinds[tt.want])
 		}
 	}
 }

@@ -13,13 +13,34 @@ func CompareName(a, b Entry) int { return strings.Compare(a.Name, b.Name) }
 // stable and allocates nothing. It is fastest on a listing that is already
 // sorted or nearly so, as NTFS returns it. A directory-sized listing that is
 // reversed, as tmpfs returns it, is one reversal, and one in hash order, as
-// APFS and ext4 return it, is sorted through its indices, so each entry
-// moves once.
+// APFS and ext4 return it, is sorted through its indices and moved into place
+// in one final pass.
 func SortByName(entries []Entry) {
+	switch sortPath(entries) {
+	case reversePath:
+		slices.Reverse(entries)
+	case indexPath:
+		indexSort(entries)
+	default:
+		mergeSort(entries)
+	}
+}
+
+// sortKind is the sort SortByName gives a listing.
+type sortKind uint8
+
+const (
+	mergePath sortKind = iota
+	reversePath
+	indexPath
+)
+
+// sortPath picks SortByName's sort from the length of entries and the
+// descents among their leading pairs.
+func sortPath(entries []Entry) sortKind {
 	n := len(entries)
 	if n < dispatchMin || n > indexMax {
-		mergeSort(entries)
-		return
+		return mergePath
 	}
 	desc := 0
 	for i := 1; i < sampleSize; i++ {
@@ -37,14 +58,13 @@ func SortByName(entries []Entry) {
 			i++
 		}
 		if i == n {
-			slices.Reverse(entries)
-			return
+			return reversePath
 		}
-		indexSort(entries)
+		return indexPath
 	case desc < sortedMax:
-		mergeSort(entries) // sorted or nearly so: one comparison per merge
+		return mergePath // sorted or nearly so: one comparison per merge
 	default:
-		indexSort(entries) // a hash order
+		return indexPath // a hash order
 	}
 }
 
