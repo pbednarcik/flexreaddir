@@ -401,9 +401,11 @@ Lister lent, for it keeps a copy.
 > other bytes, and the old `Listing` answers wrongly or panics. Keep a
 > `strings.Clone` of a name, never the name.
 >
-> A `Listing` is **for one goroutine at a time**, as its Lister is, and that
-> holds for the methods that only read: on Linux two `Stat`s at once may give
-> one file the size and times of the other.
+> A `Listing` is **for one goroutine at a time**, as its Lister is, `Stat` and
+> `SortByName` included: on Linux two `Stat`s at once may give one file the size
+> and times of the other. `Len`, `Name`, `Type` and `Flags` alone may be called
+> by several goroutines at once, also while one calls `Stat`, and while none
+> calls anything else on the `Listing` or its Lister.
 
 | Method | What it answers |
 |---|---|
