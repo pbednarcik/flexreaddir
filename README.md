@@ -99,7 +99,7 @@ standard library's listing, not with tree walkers.
 |---|---|---|---|
 | CPU | Apple M5 Max, 18 cores (6 super, 12 performance) | AMD Ryzen 9 5950X, Zen 3, 16 vCPUs; 8 for the [`Lend`](#listerlend) table | AMD Ryzen 9 9950X, Zen 5, 16 cores, 32 threads |
 | Memory | 128 GB | 32 GB | 96 GB |
-| System | macOS 27.0.1 | Debian 13, kernel 6.12, a KVM guest on Proxmox VE 9.2 | Windows 11 Pro |
+| System | macOS 27.0.1 | Debian 13, kernel 6.12, a KVM guest | Windows 11 Pro |
 | Storage | APFS on the internal SSD | ext4 on a virtio disk backed by a ZFS zvol | NTFS on an Intel Optane P5800X, a RAM block cache in front of it |
 | Go | 1.27.3 | 1.27.3; 1.27.5 for the [`Lend`](#listerlend) table | 1.27.0 |
 | Runs | natively | in a VM | natively, pinned to one 8-core CCD |
