@@ -12,7 +12,8 @@ import (
 const sortRun = 12
 
 // sort orders recs by the bytes of their names in text, equal names as they
-// came: by key, so that a compare reads two words and no name.
+// came: what comes nearly in order by moving the few that are late, all else by
+// key, so that a compare reads two words and no name.
 func (s *lent) sort(text []byte, recs []lentName) {
 	n := len(recs)
 	if n <= sortRun {
@@ -28,16 +29,99 @@ func (s *lent) sort(text []byte, recs []lentName) {
 		}
 		return
 	}
-	if cap(s.pairs) < 2*n {
-		s.pairs = make([]sortPair, max(2*n, min(2*cap(s.pairs), pairsKept)))
+	late, few := s.setLate(text, recs)
+	if few {
+		if len(late) > 0 {
+			placeLate(text, recs, late, s.pairs[len(late):2*len(late)])
+		}
+		return
 	}
-	pairs := s.pairs[:n]
+	pairs, spare := s.room(n)
 	for i, r := range recs {
 		pairs[i].rec = r
 	}
-	sortPairs(text, pairs, s.pairs[n:2*n], 0)
+	sortPairs(text, pairs, spare, 0)
 	for i := range recs {
 		recs[i] = pairs[i].rec
+	}
+}
+
+// room is n pairs and as many to spare, of what s keeps.
+func (s *lent) room(n int) (pairs, spare []sortPair) {
+	if cap(s.pairs) < 2*n {
+		s.pairs = make([]sortPair, max(2*n, min(2*cap(s.pairs), pairsKept)))
+	}
+	return s.pairs[:n], s.pairs[n : 2*n]
+}
+
+// lateShare is how many entries there are for each that may be late in a listing
+// nearly in order, and fallShare how many for each that may come before the one
+// just ahead of it, past the first two: in a hash order every other one does,
+// which shows itself within a few names.
+const (
+	lateShare = 8
+	fallShare = 32
+)
+
+// setLate copies to s.pairs the entries that are late, each before one that came
+// ahead of it, and where it lies as its key; the others are in order. NTFS lists
+// most directories with none, and one compare a name shows it, where the keys
+// take two readings of each. It lists others with a few, for in its order an
+// underscore is behind the letters, and names that share a start with one come
+// late together. few is whether they are few; recs are left as they came.
+func (s *lent) setLate(text []byte, recs []lentName) (late []sortPair, few bool) {
+	last, falls := recs[0].in(text), 0
+	for i, r := range recs[1:] {
+		name := r.in(text)
+		if name >= last {
+			last = name
+			continue
+		}
+		if name < recs[i].in(text) {
+			falls++
+		}
+		if len(late) == len(recs)/lateShare || falls > 2+i/fallShare {
+			return nil, false
+		}
+		if late == nil {
+			late, _ = s.room(len(recs))
+			late = late[:0]
+		}
+		late = append(late, sortPair{key: uint64(i + 1), rec: r})
+	}
+	return late, true
+}
+
+// placeLate sorts recs, all in order but late, with spare, as long as late: it
+// closes the gaps late leaves, sorts late, and puts it in from the last on. An
+// equal name that is not late came first, for what came after a late one is
+// greater.
+func placeLate(text []byte, recs []lentName, late, spare []sortPair) {
+	at := int(late[0].key)
+	for i, p := range late {
+		end := len(recs)
+		if i+1 < len(late) {
+			end = int(late[i+1].key)
+		}
+		at += copy(recs[at:], recs[int(p.key)+1:end])
+	}
+	if len(late) > 1 {
+		sortPairs(text, late, spare, 0)
+	}
+	for i := len(late) - 1; i >= 0; i-- {
+		name := late[i].rec.in(text)
+		lo, hi := 0, at
+		for lo < hi {
+			mid := int(uint(lo+hi) >> 1)
+			if recs[mid].in(text) <= name {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		copy(recs[lo+i+1:], recs[lo:at])
+		recs[lo+i] = late[i].rec
+		at = lo
 	}
 }
 
