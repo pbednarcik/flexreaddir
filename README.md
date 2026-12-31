@@ -336,11 +336,13 @@ short included, is followed by the next as ever, so a directory without the
 offset lists in full.
 
 > [!WARNING]
-> `EndMarked` is your word, which the package does not check. On a file system
-> that gives that offset to a record with others behind it, **those are left out
-> and no error says so**. `fstatfs` tells ext4 by its type, `0xEF53`; ask it once
-> for each file system, not for each directory, and remember that another may be
-> mounted below a directory of ext4.
+> Set `EndMarked` only where you know the file system is ext4. The package does
+> not check. On a file system that gives that offset to an entry with others
+> after it, **those entries are left out and you get no error**.
+>
+> To find out, call `fstatfs` and look for type `0xEF53`, which ext2, ext3 and
+> ext4 share. Once per file system is enough, but another one may be mounted
+> below an ext4 directory.
 
 `AppendHandle` is for a walker that opens directories itself. It lists a raw
 Windows handle or Unix descriptor, the value `os.File.Fd` returns, without

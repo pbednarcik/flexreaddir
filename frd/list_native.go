@@ -44,18 +44,18 @@ type Lister struct {
 	// so list a shared handle from one goroutine at a time.
 	Rewind bool
 
-	// EndMarked, when set, is the caller's word that in every directory listed
-	// only the last record, if any, has the offset math.MaxInt64, as on ext4.
-	// On Linux a read that ends with that offset, room left for one more
-	// record, then ends the listing, which saves the call that would answer
-	// nothing. A read that ends otherwise, one that filled the buffer or that a
-	// signal cut short, is followed by the next as ever, so a directory without
-	// the offset lists in full at no gain.
+	// EndMarked, when set, is the caller's promise that in every directory
+	// listed only the last record, if any, has the offset math.MaxInt64, as on
+	// ext4. The package does not check it. On Linux a read that ends with that
+	// offset, room left for one more record, then ends the listing, which saves
+	// the call that would answer nothing. A read that ends otherwise, one that
+	// filled the buffer or that a signal cut short, is followed by the next as
+	// ever, so a directory without the offset lists in full at no gain.
 	//
-	// Where the word does not hold, what lies behind the offset is left out
-	// and no error says so. It is for the file system each directory is on,
-	// which below a directory of ext4 may be another, mounted there. Elsewhere
-	// than on Linux it changes nothing.
+	// Where the promise does not hold, the entries behind the offset are left
+	// out and there is no error. It has to hold for every file system listed:
+	// another may be mounted below a directory of ext4. Elsewhere than on Linux
+	// it changes nothing.
 	EndMarked bool
 
 	// Attributes, when set, has Lend keep of every entry, a directory and a
